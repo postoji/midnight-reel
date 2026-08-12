@@ -52,10 +52,7 @@ SCENE_EMOTION_WORDS = (
     "留下", "离开", "杀", "血", "危险", "怕", "恨", "吻", "拥抱",
 )
 
-# 观后感在主记忆库里的 type。刻意不用 daily / digest 这些：
-# memory.py 的日常记忆压缩（_delete_main_daily_ids）会真删行，但它的 SQL 写死了
-# LOWER(type) IN ('daily','digest','seeky_digest')，所以这个 type 的行它根本看不见。
-# 靠「删除器看不见」比靠「别删我」的标记可靠——标记会被后来的代码忘掉，SQL 不会。
+# 观后感在开源版只保存在本地 SQLite，作为本场观影的结束记录。
 IMPRESSION_MEMORY_TYPE = "cinema"
 IMPRESSION_MIN_USER_DANMAKU = 1
 IMPRESSION_MAX_TRANSCRIPT = 80
@@ -1161,7 +1158,7 @@ async def write_session_impression(session_id: str, *, model_key: str = "") -> d
     transcript = await session_transcript(session_id)
     user_rows = [r for r in transcript if r.get("kind") == "user"]
     if len(user_rows) < IMPRESSION_MIN_USER_DANMAKU:
-        # 一句话没说的场次写出来只能是空话，宁可不写也别污染记忆库
+        # 一句话没说的场次写出来只能是空话，宁可不写观后感。
         return {"ok": False, "skipped": "no_user_danmaku"}
 
     video_title = str(sess.get("video_title") or "").strip()

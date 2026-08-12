@@ -9,7 +9,7 @@ from config import BASE_DIR, DATA_DIR
 from database import init_db
 from ws import manager
 
-app = FastAPI(title="AI Cinema Companion")
+app = FastAPI(title="玫瑰影院")
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.mount("/uploads", StaticFiles(directory=DATA_DIR / "uploads"), name="uploads")
 app.include_router(cinema_router)
