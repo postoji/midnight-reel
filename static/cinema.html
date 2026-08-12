@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>一起看电影</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+.library-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
+.lib-status {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px; margin-bottom: 12px; font-size: 13px; color: var(--text2); line-height: 1.6;
+}
+.lib-status .warn { color: #e06c5a; }
+.impression-card {
+  background: var(--surface); border: 1px solid var(--accent); border-radius: 12px;
+  padding: 12px; margin-bottom: 12px;
+}
+.imp-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--accent); }
+.imp-head span { flex: 1; font-weight: 600; }
+.imp-close {
+  background: none; border: 0; color: var(--text2); font-size: 20px; line-height: 1;
+  cursor: pointer; padding: 0 4px;
+}
+.imp-body { margin-top: 8px; font-size: 14px; color: var(--text); line-height: 1.7; white-space: pre-wrap; }
+.imp-foot { margin-top: 8px; font-size: 12px; color: var(--text2); }
+.imp-foot a { color: var(--accent); }
+.lib-actions { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.lib-actions button {
+  flex: 1; min-width: 110px; padding: 10px; border-radius: 10px; font-size: 13px;
+  background: var(--surface2); border: 1px solid var(--border); color: var(--text); cursor: pointer;
+}
+.lib-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.movie-list { display: flex; flex-direction: column; gap: 12px; }
+.movie-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+}
+.movie-title { font-size: 15px; font-weight: 600; color: var(--text); word-break: break-all; }
+.movie-meta { font-size: 12px; color: var(--text3); margin-top: 4px; line-height: 1.7; }
+.tag {
+  display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; margin-right: 5px;
+  background: var(--surface2); color: var(--text2);
+}
+.tag.ok { background: rgba(80,170,120,0.18); color: #4caf7d; }
+.tag.risky { background: rgba(220,160,60,0.18); color: #d59b3c; }
+.tag.remux { background: rgba(90,140,240,0.18); color: #5b8af7; }
+.tag.no { background: rgba(220,90,80,0.18); color: #e06c5a; }
+.movie-btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.movie-btns button {
+  padding: 7px 14px; border-radius: 8px; font-size: 12px; cursor: pointer;
+  background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+}
+.movie-btns button.play { background: var(--accent); border-color: var(--accent); color: #fff; }
+.movie-btns button:disabled { opacity: 0.45; cursor: not-allowed; }
+.progress-line { margin-top: 8px; font-size: 12px; color: var(--text3); }
+.progress-bar { height: 4px; border-radius: 2px; background: var(--surface2); overflow: hidden; margin-top: 5px; }
+.progress-bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width 0.3s; }
+
+/* ── 播放器视图 ── */
+.player-view { display: none; flex-direction: column; height: 100dvh; background: #000; }
+.player-view.on { display: flex; }
+.player-topbar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  padding-top: calc(8px + env(safe-area-inset-top));
+  background: rgba(0,0,0,0.72); color: #fff; flex-shrink: 0;
+}
+.player-topbar .back { background: none; border: none; color: #fff; font-size: 24px; cursor: pointer; padding: 0 6px; }
+.player-topbar .name { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-topbar .icon-btn {
+  background: rgba(255,255,255,0.14); border: none; color: #fff;
+  border-radius: 8px; padding: 6px 11px; font-size: 12px; cursor: pointer;
+}
+
+/* 舞台和侧栏并排。宽屏下侧栏是右边一列，窄屏退化成底部抽屉 */
+.player-body { display: flex; flex: 1; min-height: 0; }
+.stage-wrap { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #000; }
+.stage video {
+  width: 100%; height: 100%; max-height: 100%; background: #000; object-fit: contain;
+  -webkit-touch-callout: none; user-select: none;
+}
+/* 弹幕层贴视频实际渲染区，由 JS 按 getBoundingClientRect 定位 */
+.dm-layer { position: absolute; overflow: hidden; pointer-events: none; }
+.dm {
+  position: absolute; left: 0; top: 0; white-space: nowrap;
+  font-size: 17px; line-height: 24px; font-weight: 600;
+  will-change: transform; text-shadow: 0 0 3px rgba(0,0,0,0.9), 0 0 6px rgba(0,0,0,0.6);
+}
+.dm-pregen { color: rgba(255,255,255,0.78); }
+.dm-reply  { color: #ffb3c7; }
+.dm-scene  { color: #a7f3d0; }
+.dm-user   { color: #ffe08a; -webkit-text-stroke: 0.6px rgba(0,0,0,0.85); }
+
+/* ── 侧栏聊天流：飞过去的弹幕在这里留一份，错过了能往回翻 ── */
+.chat-panel {
+  width: 320px; flex-shrink: 0; display: flex; flex-direction: column;
+  background: var(--surface); border-left: 1px solid var(--border);
+}
+.chat-panel.off { display: none; }
+.chat-head {
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text2); flex-shrink: 0;
+}
+.chat-head .count { margin-left: auto; font-size: 12px; color: var(--text3); }
+.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; }
+.chat-empty { font-size: 12px; color: var(--text3); line-height: 1.8; text-align: center; padding: 24px 8px; }
+
+.chat-row { display: flex; gap: 8px; margin-bottom: 12px; align-items: flex-start; }
+.chat-row.mine { flex-direction: row-reverse; }
+.chat-av {
+  width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 600; color: #fff; overflow: hidden;
+}
+.chat-av img { width: 100%; height: 100%; object-fit: cover; }
+.chat-av.ai { background: #d9738f; }
+.chat-av.me { background: #c9963f; }
+.chat-av.pregen { background: #8fa3bd; }
+.chat-av.scene { background: #2f9b7c; }
+.chat-main { min-width: 0; max-width: calc(100% - 42px); }
+.chat-meta { font-size: 11px; color: var(--text3); margin-bottom: 3px; }
+.chat-row.mine .chat-meta { text-align: right; }
+.chat-bubble {
+  display: inline-block; padding: 7px 11px; border-radius: 12px; font-size: 13px;
+  line-height: 1.55; word-break: break-word; white-space: pre-wrap;
+  background: var(--surface2); color: var(--text);
+}
+.chat-row.mine .chat-bubble { background: var(--accent); color: #fff; }
+/* 实时回应=暖粉，铺底=冷蓝灰。两者都是 AI 说的话，靠色温区分"当场回你"和"预先铺的" */
+.chat-row.ai .chat-bubble { background: rgba(217,115,143,0.16); }
+.chat-row.pregen .chat-bubble { background: rgba(120,145,180,0.15); }
+.chat-row.scene .chat-bubble { background: rgba(47,155,124,0.17); }
+/* 点一条跳到它出现的时间点 */
+.chat-row .chat-bubble { cursor: pointer; }
+
+/* 窄屏（手机竖屏）：侧栏改成底部抽屉，320px 一列在 400pt 宽上没法看 */
+@media (max-width: 720px) {
+  .player-body { flex-direction: column; }
+  .chat-panel {
+    width: auto; height: 38vh; border-left: none; border-top: 1px solid var(--border);
+  }
+}
+
+.send-bar {
+  display: flex; gap: 8px; padding: 10px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  background: rgba(0,0,0,0.82); flex-shrink: 0;
+}
+.send-bar input {
+  flex: 1; min-width: 0; padding: 10px 12px; border-radius: 20px; font-size: 14px;
+  background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.18); color: #fff;
+}
+.send-bar input::placeholder { color: rgba(255,255,255,0.42); }
+.send-bar button {
+  padding: 10px 18px; border-radius: 20px; border: none; font-size: 14px;
+  background: var(--accent); color: #fff; cursor: pointer;
+}
+.send-bar button:disabled { opacity: 0.5; }
+
+/* 伪全屏：不用 requestFullscreen，壳 APP 不一定实现了 onShowCustomView */
+.player-view.fs { position: fixed; inset: 0; z-index: 9999; }
+.player-hint { padding: 6px 12px; font-size: 12px; color: rgba(255,255,255,0.6); background: rgba(0,0,0,0.6); }
+</style>
+</head>
+<body>
+
+<div class="sub-page">
+
+  <!-- =========== 片库视图 =========== -->
+  <div id="libraryView" class="library-view">
+    <div class="top-bar">
+      <button class="back-btn" onclick="history.back()">‹</button>
+      <h2>🎬 一起看电影</h2>
+    </div>
+    <div class="page-content">
+      <div class="impression-card" id="impressionCard" style="display:none">
+        <div class="imp-head">
+          <span id="impTitle">观后感</span>
+          <button type="button" class="imp-close" onclick="dismissImpression()">×</button>
+        </div>
+        <div class="imp-body" id="impBody"></div>
+        <div class="imp-foot">已存进记忆库 · <a href="/memory">去看看</a></div>
+      </div>
+      <div class="lib-status" id="libStatus">正在读取片库…</div>
+      <div class="lib-actions">
+        <button type="button" onclick="scanLibrary(false)">扫描片库</button>
+        <button type="button" onclick="scanLibrary(true)">重新探测</button>
+        <button type="button" class="primary" onclick="location.href='/settings'">去设置</button>
+      </div>
+      <div class="movie-list" id="movieList"></div>
+    </div>
+  </div>
+
+  <!-- =========== 播放器视图 =========== -->
+  <div id="playerView" class="player-view">
+    <div class="player-topbar">
+      <button class="back" type="button" onclick="closePlayer()">‹</button>
+      <span class="name" id="playerName">-</span>
+      <button class="icon-btn" type="button" id="dmToggle" onclick="toggleDanmaku()">弹幕开</button>
+      <button class="icon-btn" type="button" id="chatToggle" onclick="toggleChatPanel()">侧栏开</button>
+      <button class="icon-btn" type="button" onclick="toggleFullscreen()">全屏</button>
+    </div>
+    <div class="player-hint" id="playerHint"></div>
+    <div class="player-body">
+      <div class="stage-wrap">
+        <div class="stage" id="stage">
+          <video id="player" playsinline webkit-playsinline preload="metadata" controls></video>
+          <div class="dm-layer" id="dmLayer"></div>
+        </div>
+        <div class="send-bar">
+          <input type="text" id="dmInput" maxlength="60" enterkeyhint="send"
+                 placeholder="说点什么…（最多 60 字）" autocomplete="off">
+          <button type="button" id="dmSendBtn" onclick="sendDanmaku()">发送</button>
+        </div>
+      </div>
+      <div class="chat-panel" id="chatPanel">
+        <div class="chat-head">
+          <span>💬 一起看</span>
+          <span class="count" id="chatCount"></span>
+        </div>
+        <div class="chat-scroll" id="chatScroll">
+          <div class="chat-empty" id="chatEmpty">飞过去的弹幕会在这里留一份。<br>点一条能跳回它出现的时间。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script src="/static/common.js"></script>
+<script src="/static/cinema_danmaku.js"></script>
+<script>
+var videos = [];
+var currentVideo = null;
+var sessionId = '';
+var danmaku = null;
+var dmEnabled = true;
+var fetchedWindows = Object.create(null);   // 已拉过的 30 秒窗口，避免重复请求
+var lastFetchAt = 0;
+var heartbeatTimer = 0;
+var chatOn = true;
+var chatRows = [];        // 侧栏已渲染的 {id, t_sec}，按 t_sec 升序，用来找插入位置
+var chatSeen = Object.create(null);
+var chatPending = [];     // 拉回来但播放头还没走到的弹幕，按 t_sec 升序等着
+var chatQueued = Object.create(null);
+
+/* $ / api / escHtml / showToast / connectCommonWS 都来自 common.js */
+
+/* ── 片库 ── */
+async function loadLibrary() {
+  try {
+    var info = await api('GET', '/api/cinema/library');
+    videos = info.videos || [];
+    renderStatus(info);
+    renderList();
+  } catch (e) {
+    $('libStatus').innerHTML = '<span class="warn">读取片库失败：' + escHtml(e.message || '未知错误') + '</span>';
+  }
+}
+
+function renderStatus(info) {
+  var lines = [];
+  if (info.root_ok) {
+    lines.push('片库：' + escHtml(info.root));
+  } else {
+    lines.push('<span class="warn">片库目录不存在，请手动创建后到设置页填写路径：'
+      + escHtml(info.root_configured || info.root_default) + '</span>');
+  }
+  var ff = info.ffmpeg || {};
+  lines.push(ff.ffmpeg ? 'ffmpeg 就绪，MKV / AVI 可一键转换' :
+    '<span class="warn">未检测到 ffmpeg，MKV / AVI 暂时播不了</span>');
+  lines.push(info.model_key ? ('识图模型（铺底）：' + escHtml(info.model_key))
+    : '<span class="warn">还没选识图模型，去设置页选一个才能生成铺底弹幕</span>');
+  // 文字模型留空时后端会回退到识图模型，这里照样显示成识图那个，别让人以为没配
+  lines.push('文字模型（回复）：'
+    + escHtml(info.text_model_key || info.model_key || '未选择'));
+  $('libStatus').innerHTML = lines.join('<br>');
+}
+
+function fmtDuration(sec) {
+  sec = Math.max(0, Math.round(Number(sec) || 0));
+  if (!sec) return '时长未知';
+  var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
+  return h ? (h + ' 小时 ' + m + ' 分') : (m + ' 分钟');
+}
+
+function playableTag(v) {
+  var map = {
+    ok: ['ok', '可播放'],
+    risky: ['risky', '可能播不了'],
+    remux: ['remux', '需要转换'],
+    no: ['no', '播不了'],
+    unknown: ['', '未探测']
+  };
+  var t = map[v.playable] || map.unknown;
+  return '<span class="tag ' + t[0] + '">' + t[1] + '</span>';
+}
+
+function renderList() {
+  if (!videos.length) {
+    $('movieList').innerHTML = '<div class="lib-status">片库里还没有影片。把电影放进片库文件夹，然后点「扫描片库」。</div>';
+    return;
+  }
+  $('movieList').innerHTML = videos.map(function (v) {
+    var counts = v.danmaku_counts || {};
+    var meta = [
+      playableTag(v),
+      fmtDuration(v.duration_sec),
+      (v.container || '').replace('.', '').toUpperCase(),
+      v.subtitle_cues ? ('字幕 ' + v.subtitle_cues + ' 条'
+        + (v.subtitle_source === 'embedded' ? '（内嵌）' : '')) : '无字幕'
+    ].join(' · ');
+    var dm = '铺底 ' + (counts.pregen || 0) + ' · 你 ' + (counts.user || 0) + ' · 回应 ' + (counts.reply || 0);
+    var canPlay = v.playable === 'ok' || v.playable === 'risky' || v.proxy_status === 'done';
+    var needRemux = v.playable === 'remux' && v.proxy_status !== 'done';
+    var btns = '';
+    btns += '<button class="play" ' + (canPlay ? '' : 'disabled') +
+            ' onclick="openPlayer(\'' + v.video_id + '\')">▶ 开始观影</button>';
+    if (needRemux) {
+      btns += '<button onclick="startProxy(\'' + v.video_id + '\')">转换成 MP4</button>';
+    }
+    btns += '<button onclick="startPregen(\'' + v.video_id + '\')">生成铺底弹幕</button>';
+    if (counts.pregen) {
+      btns += '<button onclick="clearPregen(\'' + v.video_id + '\')">清空铺底</button>';
+    }
+    // 进度容器始终渲染：WS 事件可能比 loadLibrary 的返回更早到，没有容器就丢了
+    var busy = v.pregen_status === 'running' || v.pregen_status === 'partial';
+    var prog = '<div id="pgwrap-' + v.video_id + '"' + (busy ? '' : ' style="display:none"') + '>'
+      + '<div class="progress-line" id="pg-' + v.video_id + '">铺底生成中…</div>'
+      + '<div class="progress-bar"><i id="pgbar-' + v.video_id + '"></i></div></div>';
+    return '<div class="movie-card">'
+      + '<div class="movie-title">' + escHtml(v.display_name || v.rel_path) + '</div>'
+      + '<div class="movie-meta">' + meta + '<br>弹幕：' + dm
+      + (v.playable_reason ? '<br>' + escHtml(v.playable_reason) : '') + '</div>'
+      + prog
+      + '<div class="movie-btns">' + btns + '</div>'
+      + '</div>';
+  }).join('');
+}
+
+async function scanLibrary(reprobe) {
+  showToast('正在扫描…');
+  try {
+    var res = await api('POST', '/api/cinema/scan' + (reprobe ? '?reprobe=true' : ''), null, { timeoutMs: 120000 });
+    showToast(res.ok ? ('✅ 收录 ' + res.found + ' 部') : ('❌ ' + (res.error || '扫描失败')));
+    loadLibrary();
+  } catch (e) {
+    showToast('❌ ' + (e.message || '扫描失败'));
+  }
+}
+
+async function startProxy(vid) {
+  showToast('开始转换，几十秒到几分钟，转好会自动刷新');
+  try {
+    await api('POST', '/api/cinema/videos/' + vid + '/proxy', null, { timeoutMs: 600000 });
+    showToast('✅ 转换完成');
+  } catch (e) {
+    showToast('❌ ' + (e.message || '转换失败'));
+  }
+  loadLibrary();
+}
+
+async function startPregen(vid) {
+  try {
+    await api('POST', '/api/cinema/videos/' + vid + '/pregen', { force: false });
+    showToast('已开始生成铺底弹幕，铺够开头就能开播');
+    loadLibrary();
+  } catch (e) {
+    showToast('❌ ' + (e.message || '启动失败'));
+  }
+}
+
+async function clearPregen(vid) {
+  try {
+    await api('DELETE', '/api/cinema/videos/' + vid + '/pregen?clear=true');
+    showToast('已清空铺底弹幕');
+    loadLibrary();
+  } catch (e) {
+    showToast('❌ ' + (e.message || '清空失败'));
+  }
+}
+
+function updatePregenBar(d) {
+  var wrap = $('pgwrap-' + d.video_id);
+  var line = $('pg-' + d.video_id);
+  var bar = $('pgbar-' + d.video_id);
+  var total = Number(d.total) || 0;
+  var done = Number(d.done) || 0;
+  var text;
+  if (d.status === 'failed' && !total) {
+    text = '铺底生成失败：' + (d.error || '未知原因');
+  } else {
+    text = '铺底 ' + done + '/' + total
+      + (d.failed ? ('，失败 ' + d.failed) : '')
+      + '，已铺到 ' + fmtDuration(d.done_sec)
+      + (d.status === 'done' ? '（已完成）' : '');
+  }
+  if (wrap) wrap.style.display = '';
+  if (line) line.textContent = text;
+  if (bar && total) bar.style.width = Math.round(done / total * 100) + '%';
+  if (currentVideo && currentVideo.video_id === d.video_id) $('playerHint').textContent = text;
+}
+
+/* ── 播放器 ── */
+function openPlayer(vid) {
+  var v = videos.filter(function (x) { return x.video_id === vid; })[0];
+  if (!v) return;
+  currentVideo = v;
+  sessionId = '';
+  fetchedWindows = Object.create(null);
+
+  var player = $('player');
+  player.src = '/api/cinema/stream/' + vid;
+  $('playerName').textContent = v.display_name || v.rel_path;
+  $('playerHint').textContent = '';
+  $('libraryView').style.display = 'none';
+  $('playerView').classList.add('on');
+
+  // 自动播放必须在用户手势的同步栈里调，await 之后手势上下文就丢了
+  var p = player.play();
+  if (p && p.catch) p.catch(function () { /* 浏览器拦了就等用户点播放键 */ });
+
+  if (!danmaku) danmaku = new CinemaDanmaku(player, $('dmLayer'));
+  danmaku.reset();
+  danmaku.start();
+  chatReset();
+
+  player.onloadedmetadata = onMetadata;
+  player.ontimeupdate = onTimeUpdate;
+  // 暂停状态下拖进度条不会触发 timeupdate，这里补一次放行
+  player.onseeked = function () { fetchedWindows = Object.create(null); chatRelease(); pullDanmaku(true); };
+
+  startSession(vid);
+}
+
+async function startSession(vid) {
+  try {
+    var res = await api('POST', '/api/cinema/sessions?video_id=' + encodeURIComponent(vid));
+    sessionId = res.session_id || '';
+  } catch (e) {
+    showToast('观影会话没建起来，AI 暂时不会回应你的弹幕');
+  }
+  pullDanmaku(true);
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  heartbeatTimer = setInterval(sendHeartbeat, 15000);
+}
+
+async function sendHeartbeat() {
+  if (!sessionId) return;
+  try {
+    await api('PUT', '/api/cinema/sessions/' + sessionId + '/position',
+      { position_sec: $('player').currentTime || 0 });
+  } catch (e) { /* 心跳失败不影响观影 */ }
+}
+
+/* cv2 对某些容器的帧数是估算值，用真实 duration 回填更准 */
+async function onMetadata() {
+  var d = $('player').duration;
+  if (!currentVideo || !isFinite(d) || d <= 0) return;
+  if (Math.abs(d - (currentVideo.duration_sec || 0)) < 1.5) return;
+  try {
+    await api('PUT', '/api/cinema/videos/' + currentVideo.video_id + '/duration', { duration_sec: d });
+    currentVideo.duration_sec = d;
+  } catch (e) { /* 回填失败无所谓 */ }
+}
+
+function onTimeUpdate() {
+  chatRelease();
+  if (Date.now() - lastFetchAt > 4000) pullDanmaku(false);
+}
+
+/* 按「当前时间 ±60 秒」预取，命中过的 30 秒窗口不再请求 */
+async function pullDanmaku(force) {
+  if (!currentVideo) return;
+  var now = $('player').currentTime || 0;
+  var from = Math.max(0, Math.floor((now - 20) / 30) * 30);
+  var to = from + 120;
+  var key = from + '-' + to;
+  if (!force && fetchedWindows[key]) return;
+  fetchedWindows[key] = 1;
+  lastFetchAt = Date.now();
+  try {
+    var res = await api('GET', '/api/cinema/videos/' + currentVideo.video_id
+      + '/danmaku?start=' + from + '&end=' + to
+      + (sessionId ? '&session_id=' + encodeURIComponent(sessionId) : ''));
+    danmaku.pushMany(res.items || []);
+    chatEnqueue(res.items || []);
+  } catch (e) { delete fetchedWindows[key]; }
+}
+
+/* ── 侧栏聊天流 ──
+   和飞过画面的是同一份数据，只是这里不会过期：错过了能往回翻。
+   飞行层按 t_sec 排队渲染，侧栏按 t_sec 插入排序，所以两边顺序一致。 */
+/* 超过一小时补上小时位：电影普遍两小时以上，纯 mm:ss 会出现「75:12」这种读不出来的数 */
+function fmtClock(sec) {
+  sec = Math.max(0, Math.round(Number(sec) || 0));
+  var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  var mm = (m < 10 ? '0' : '') + m, ss = (s < 10 ? '0' : '') + s;
+  return h ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+}
+
+function chatRowNode(d) {
+  var kind = d.kind || 'pregen';
+  var row = document.createElement('div');
+  var tone = kind === 'user' ? 'mine' : kind === 'reply' ? 'ai' : kind === 'scene' ? 'scene' : 'pregen';
+  row.className = 'chat-row ' + tone;
+  row.setAttribute('data-t', String(d.t_sec || 0));
+
+  var av = document.createElement('div');
+  av.className = 'chat-av ' + (kind === 'user' ? 'me' : kind === 'reply' ? 'ai' : kind === 'scene' ? 'scene' : 'pregen');
+  av.textContent = kind === 'user' ? '我' : 'AI';
+
+  var main = document.createElement('div');
+  main.className = 'chat-main';
+  var meta = document.createElement('div');
+  meta.className = 'chat-meta';
+  meta.textContent = (kind === 'user' ? '我' : kind === 'reply' ? 'AI' : kind === 'scene' ? 'AI 有感' : '铺底')
+    + ' · ' + fmtClock(d.t_sec);
+  var bubble = document.createElement('div');
+  bubble.className = 'chat-bubble';
+  bubble.textContent = d.text || '';
+  bubble.onclick = function () { seekTo(Number(d.t_sec) || 0); };
+  main.appendChild(meta);
+  main.appendChild(bubble);
+
+  row.appendChild(av);
+  row.appendChild(main);
+  return row;
+}
+
+/* textContent 赋值，不拼 HTML —— 弹幕文本是用户和模型产出的，不能当标记解析 */
+function chatAdd(d) {
+  if (!d || !d.id || chatSeen[d.id]) return;
+  if (!d.text) return;
+  chatSeen[d.id] = 1;
+  var scroll = $('chatScroll');
+  var empty = $('chatEmpty');
+  if (empty) empty.style.display = 'none';
+
+  var t = Number(d.t_sec) || 0;
+  var one = { id: String(d.id), t_sec: t };
+  // 贴着底部时才自动跟随，用户往上翻看历史就别硬拽回去
+  var atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 60;
+
+  // 多数情况是追加到末尾，从后往前找插入点。
+  // 锚点用 .chat-row 查询而不是 children[i]，占位提示也在 children 里会把下标错开一位
+  var i = chatRows.length;
+  while (i > 0 && chatRows[i - 1].t_sec > t) i--;
+  var node = chatRowNode(d);
+  var anchor = i === chatRows.length ? null : scroll.querySelectorAll('.chat-row')[i];
+  if (anchor) scroll.insertBefore(node, anchor); else scroll.appendChild(node);
+  chatRows.splice(i, 0, one);
+  $('chatCount').textContent = chatRows.length + ' 条';
+  if (atBottom) scroll.scrollTop = scroll.scrollHeight;
+}
+
+/* 窗口预取会一次拉回未来 120 秒的弹幕，直接塞侧栏会在开场就冒出一片。
+   先按 t_sec 排队，等播放头走到了再放行，侧栏节奏就跟画面一致。 */
+function chatEnqueue(list) {
+  (list || []).forEach(function (d) {
+    if (!d || !d.id || !d.text) return;
+    var id = String(d.id);
+    if (chatSeen[id] || chatQueued[id]) return;
+    chatQueued[id] = 1;
+    var t = Number(d.t_sec) || 0;
+    var i = chatPending.length;
+    while (i > 0 && (Number(chatPending[i - 1].t_sec) || 0) > t) i--;
+    chatPending.splice(i, 0, d);
+  });
+  chatRelease();
+}
+
+/* 放行所有 t_sec 已经到点的。往回拖时间轴不撤销已经放出去的：侧栏是「留一份」，不是镜像 */
+function chatRelease() {
+  if (!chatPending.length) return;
+  var now = $('player').currentTime || 0;
+  while (chatPending.length && (Number(chatPending[0].t_sec) || 0) <= now) {
+    var d = chatPending.shift();
+    delete chatQueued[String(d.id)];
+    chatAdd(d);
+  }
+}
+
+function chatReset() {
+  chatRows = [];
+  chatSeen = Object.create(null);
+  chatPending = [];
+  chatQueued = Object.create(null);
+  var scroll = $('chatScroll');
+  if (!scroll) return;
+  scroll.innerHTML = '';
+  var empty = document.createElement('div');
+  empty.className = 'chat-empty';
+  empty.id = 'chatEmpty';
+  empty.innerHTML = '飞过去的弹幕会在这里留一份。<br>点一条能跳回它出现的时间。';
+  scroll.appendChild(empty);
+  $('chatCount').textContent = '';
+}
+
+/* 往前退 1 秒，让弹幕从右边重新飞进来，而不是正好卡在消失的边缘 */
+function seekTo(tSec) {
+  var player = $('player');
+  if (!player || !isFinite(tSec)) return;
+  player.currentTime = Math.max(0, tSec - 1);
+}
+
+function toggleChatPanel() {
+  chatOn = !chatOn;
+  $('chatToggle').textContent = chatOn ? '侧栏开' : '侧栏关';
+  $('chatPanel').classList.toggle('off', !chatOn);
+  // 侧栏收起后视频区变宽，弹幕层得重新贴一次
+  setTimeout(function () { if (danmaku) danmaku.measure(); }, 60);
+}
+
+async function sendDanmaku() {
+  var input = $('dmInput');
+  var text = input.value.trim();
+  if (!text || !currentVideo) return;
+  var btn = $('dmSendBtn');
+  btn.disabled = true;
+  input.value = '';
+  var t = $('player').currentTime || 0;
+  // 乐观渲染：立刻本地飞出去，后端广播回来的同一条按 id 去重
+  var localId = 'local-' + Date.now();
+  danmaku.push({ id: localId, t_sec: t, kind: 'user', text: text });
+  chatAdd({ id: localId, t_sec: t, kind: 'user', text: text });
+  try {
+    var res = await api('POST', '/api/cinema/danmaku', {
+      video_id: currentVideo.video_id, session_id: sessionId,
+      t_sec: t, text: text, client_id: localId
+    });
+    // 乐观渲染那条用的是 local- 前缀 id，广播回来的是服务端 id，两边都得标掉
+    if (res && res.item && res.item.id) {
+      danmaku.markSeen(res.item.id);
+      chatSeen[String(res.item.id)] = 1;
+    }
+  } catch (e) {
+    showToast('❌ ' + (e.message || '发送失败'));
+  }
+  btn.disabled = false;
+  input.focus();
+}
+
+$('dmInput').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') { e.preventDefault(); sendDanmaku(); }
+});
+
+function toggleDanmaku() {
+  dmEnabled = !dmEnabled;
+  $('dmToggle').textContent = dmEnabled ? '弹幕开' : '弹幕关';
+  $('dmLayer').style.display = dmEnabled ? '' : 'none';
+  if (dmEnabled) danmaku.start(); else danmaku.stop();
+}
+
+/* 伪全屏：容器 fixed 铺满 + 尝试锁横屏，弹幕层跟着一起走，不依赖宿主实现 */
+function toggleFullscreen() {
+  var view = $('playerView');
+  var on = view.classList.toggle('fs');
+  if (on) {
+    if (screen.orientation && screen.orientation.lock) {
+      screen.orientation.lock('landscape').catch(function () {});
+    }
+  } else if (screen.orientation && screen.orientation.unlock) {
+    try { screen.orientation.unlock(); } catch (e) {}
+  }
+  setTimeout(function () { if (danmaku) danmaku.measure(); }, 320);
+}
+
+async function closePlayer() {
+  var player = $('player');
+  player.pause();
+  player.removeAttribute('src');
+  player.load();
+  if (danmaku) danmaku.stop();
+  if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = 0; }
+  $('playerView').classList.remove('on', 'fs');
+  $('libraryView').style.display = '';
+  if (sessionId) {
+    var sid = sessionId;
+    sessionId = '';
+    showToast('这场看完了，AI 在写观后感…');
+    try { await api('POST', '/api/cinema/sessions/' + sid + '/end'); } catch (e) {}
+  }
+  currentVideo = null;
+  loadLibrary();
+}
+
+// 直接关标签页/切走不回来时也要结束会话，否则这场就永远不会有观后感。
+// sendBeacon 在页面卸载途中仍会发出（fetch 会被浏览器掐掉），同源自动带 cookie。
+function endSessionOnUnload(ev) {
+  // persisted=true 是进 bfcache，页面可能被恢复回来接着看，这时不能算看完
+  if (ev && ev.persisted) return;
+  if (!sessionId) return;
+  var sid = sessionId;
+  sessionId = '';
+  var url = '/api/cinema/sessions/' + sid + '/end';
+  if (navigator.sendBeacon) navigator.sendBeacon(url);
+  else { try { api('POST', url); } catch (e) {} }
+}
+window.addEventListener('pagehide', endSessionOnUnload);
+
+connectCommonWS(function (msg) {
+  switch (msg.type) {
+    case 'cinema_danmaku_new':
+      if (!currentVideo || msg.data.video_id !== currentVideo.video_id) return;
+      // 别的会话的 user/reply/scene 不该混进这次观影
+      if (msg.data.kind !== 'pregen' && msg.data.session_id && msg.data.session_id !== sessionId) return;
+      // 自己刚发的那条：广播比 HTTP 响应先到，那时还不知道服务端 id。
+      // 认 client_id 把两个 id 认成同一条，否则自己的弹幕会飞两遍、侧栏也重两条。
+      if (msg.data.client_id && danmaku.has(msg.data.client_id)) {
+        danmaku.markSeen(msg.data.id);
+        chatSeen[String(msg.data.id)] = 1;
+        return;
+      }
+      if (msg.data.kind === 'pregen') {
+        // 边看边生成时铺底会实时播过来，但它属于片子里的某一刻，不是「现在」。
+        // 走 push 保留原时间戳、走队列等播放头到点，否则后台生成到哪就冒到哪
+        danmaku.push(msg.data);
+        chatEnqueue([msg.data]);
+      } else {
+        danmaku.pushLive(msg.data);
+        // 侧栏用原始 t_sec，不跟着 pushLive 改戳：点它要跳回真正在吐槽的那一刻
+        chatAdd(msg.data);
+      }
+      break;
+    case 'cinema_pregen_progress':
+      updatePregenBar(msg.data);
+      break;
+    case 'cinema_proxy_progress':
+      if (msg.data.status === 'done') { showToast('✅ 转换完成'); loadLibrary(); }
+      else if (msg.data.status === 'failed') { showToast('❌ 转换失败：' + (msg.data.error || '')); loadLibrary(); }
+      break;
+    case 'memory_added':
+      // 观后感是后台写的，点完返回几秒后才落地，得让人知道写好了
+      if (msg.data && msg.data.type === 'cinema') showImpression(msg.data);
+      break;
+  }
+});
+
+function showImpression(mem) {
+  $('impTitle').textContent = 'AI 写下了这场的观后感';
+  $('impBody').textContent = String(mem.content || '');
+  $('impressionCard').style.display = '';
+  if (mem.evidence_summary) $('impTitle').textContent = '观后感 · ' + mem.evidence_summary;
+}
+
+function dismissImpression() {
+  $('impressionCard').style.display = 'none';
+}
+
+loadLibrary();
+</script>
+</body>
+</html>

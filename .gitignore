@@ -1,0 +1,14 @@
+__pycache__/
+.pytest_cache/
+.venv/
+*.pyc
+.env
+data/*
+!data/.gitkeep
+movies/*
+!movies/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+model_raw_responses/
+cinema_reply_failures/
