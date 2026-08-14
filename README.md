@@ -1,90 +1,81 @@
-# 玫瑰影院
+﻿# rose-cinema
 
-玫瑰影院是一个可本地部署的 AI 观影伴侣。它扫描本地影片和字幕，在浏览器里播放电影，并支持：
+私有玫瑰的「一起看电影」插件。
 
-- 本地片库扫描
-- SRT/VTT 字幕解析
-- AI 铺底弹幕
-- 用户弹幕与 AI 实时回应
-- AI 有感弹幕
-- 会话级临时剧情摘要
+它提供本地片库扫描、视频播放、铺底弹幕、用户弹幕、AI 实时回应、无字幕视觉主动弹幕、临时剧情摘要和观后感记忆写入。
 
-临时剧情摘要只写入本地 SQLite，不进入长期记忆。本项目不包含任何影片资源。
+## 功能
 
-## 当前功能
+- `/cinema` 观影页面
+- `/api/cinema/*` 后端 API
+- 本地视频目录扫描，默认 `D:/Movies`
+- 支持 `.mp4/.mkv/.avi/.mov/.webm` 等视频格式
+- 支持 `.srt/.ass/.vtt` 字幕解析
+- 不兼容视频可通过 ffmpeg 转换为 MP4 代理文件
+- 支持预生成铺底弹幕
+- 支持用户发弹幕后 AI 后台回应
+- 无字幕影片可通过视觉模型定期看画面并主动发 `scene` 弹幕
+- 观影结束后可写入一段观后感记忆
 
-- 扫描本地电影目录
-- 识别同名 SRT/VTT 字幕
-- 浏览器内播放本地影片
-- 保存用户弹幕和 AI 弹幕
-- 根据字幕生成 AI 铺底弹幕
-- 用户发弹幕后，AI 结合当前台词和临时剧情摘要回复
-- AI 根据台词、画面和互动评分，只有“有感觉”时才主动发有感弹幕
-- 自动维护本场观影的临时剧情摘要，用于讨论前后剧情
-- 通过 WebSocket 实时推送弹幕、生成进度和转码状态
-- 对 MKV/AVI 等格式提供 ffmpeg 转 MP4 代理播放能力
+## 宿主要求
 
-## 完整版目标
+这是 `aion-chat` 功能插件，不是独立服务。宿主项目需要已有这些模块：
 
-这个项目最终想做的不只是“AI 生成弹幕”，而是一个真正能陪你看电影的本地观影伙伴：
+- `config`
+- `database`
+- `ai_providers`
+- `ws`
 
-- 它能看见当前画面，理解台词和镜头变化。
-- 它不会定时刷存在感，而是在被剧情、画面或你的反应触动时才说话。
-- 它能记住本场电影已经发生过什么，用临时剧情摘要和你讨论伏笔、人物动机和前后呼应。
-- 它能区分四种弹幕：影片铺底、用户弹幕、AI 回复、AI 主动有感。
-- 它能把剧情摘要控制在当前观影会话里，不污染长期记忆。
-- 它能在你重看同一部电影时复用影片级铺底弹幕，同时保留每次观影自己的互动记录。
-- 它能根据字幕、抽帧、转码和播放进度，在本地完成一套完整的 AI 观影体验。
+宿主配置建议提供：
 
-更进一步的完整版可以支持：
+- `cinema_root`：片库目录，留空时默认 `D:/Movies`
+- `cinema_model_key`：看画面/铺底弹幕用的模型，**无字幕影片必须选择支持视觉的模型**
+- `cinema_text_model_key`：文字回应/观后感模型，留空时复用 `cinema_model_key`
 
-- 多供应商模型配置
-- 更细的场景变化检测
-- 人物关系和悬念线索追踪
-- 多人同步观影房间
-- 移动端/电视端适配
-- 可选的长期观影日记
-- 插件化 AI provider
-- 更完整的隐私控制和数据导出
+## 安装到 aion-chat
 
-## 快速开始
+在本仓库根目录执行：
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-copy .env.example .env
+```powershell
+python install.py C:\Users\Administrator\AionsHome\aion-chat
 ```
 
-编辑 `.env`，填入 `OPENAI_API_KEY`。把影片放进 `movies/`，然后启动：
+安装脚本会复制电影相关模块和静态资源，但不会修改你的数据库、密钥、影片文件。
 
-```bash
-uvicorn main:app --reload
+然后在宿主 `main.py` 中确认存在：
+
+```python
+from routes import cinema as cinema_routes
+app.include_router(cinema_routes.router)
+
+@app.get("/cinema")
+async def cinema_page():
+    return FileResponse(BASE_DIR / "static" / "cinema.html", headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 ```
 
-打开：
+当前私有玫瑰主项目已经有这两段注册逻辑。
 
-```text
-http://127.0.0.1:8000/cinema
+## 测试
+
+在 `aion-chat` 根目录执行：
+
+```powershell
+python -B -m unittest discover -s . -p "test_cinema*.py"
 ```
 
-## 配置
+或者单独验证无字幕主动弹幕：
 
-默认使用 OpenAI 兼容接口：
-
-```text
-OPENAI_API_KEY=你的 key
-OPENAI_BASE_URL=https://api.openai.com/v1
-AICC_TEXT_MODEL=gpt-4.1-mini
-AICC_VISION_MODEL=gpt-4.1
-AICC_MOVIES_DIR=./movies
+```powershell
+python -B -m unittest test_cinema_scene_comment
 ```
-
-如果你的供应商兼容 `/chat/completions`，修改 `OPENAI_BASE_URL` 和模型名即可。
 
 ## 隐私
 
-- 影片文件不会上传到本项目服务器之外。
-- 有感弹幕会把抽取的少量画面帧发送给你配置的模型供应商。
-- 数据库默认写在 `data/cinema.db`。
-- `data/` 和 `movies/` 默认不会提交到 Git。
+本仓库不应提交：
+
+- `data/`
+- `settings.json`
+- `chat.db`
+- API key
+- 真实影片和字幕文件
+- 观影记录、聊天记录、记忆库

@@ -1,14 +1,38 @@
+.venv/
 __pycache__/
 .pytest_cache/
-.venv/
 *.pyc
-.env
-data/*
-!data/.gitkeep
-movies/*
-!movies/.gitkeep
+*.pyo
+*.pyd
+
+# Local/private runtime data
+data/
+uploads/
+screenshots/
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
-model_raw_responses/
+settings.json
+worldbook.json
+cinema_persona.txt
 cinema_reply_failures/
+
+# Backups and generated media
+*.bak
+*.bak-*
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.srt
+*.ass
+*.vtt
+
+# Editor/system files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -179,9 +179,9 @@ async def _maybe_scene_comment_bg(video_id: str, session_id: str, position_sec: 
         log.warning("cinema scene comment failed: %s: %s", type(e).__name__, e)
 
 
-async def _maybe_session_note_bg(session_id: str, position_sec: float, *, force: bool = False) -> None:
+async def _maybe_session_note_bg(session_id: str, position_sec: float) -> None:
     try:
-        await maybe_write_session_note(session_id, position_sec, force=force)
+        await maybe_write_session_note(session_id, position_sec)
     except Exception as e:
         log.warning("cinema session note failed: %s: %s", type(e).__name__, e)
 
@@ -191,9 +191,8 @@ async def cinema_end_session(session_id: str, impression: bool = Query(True)):
     out = await end_session(session_id)
     if not out:
         return {"ok": False, "error": "会话不存在"}
-    asyncio.create_task(_maybe_session_note_bg(
-        session_id, float(out.get("last_pos_sec") or 0), force=True,
-    ))
+    # 这里以前还强制补写一次临时剧情摘要。摘要只在观影中被 _session_plot_context 读，
+    # 散场后没有任何人会再读它——白花一次模型调用（没字幕时还要先抽 6 帧）。
     if impression:
         # 后台写，不让用户在「返回」上等模型。幂等由 write_session_impression 自己保证
         asyncio.create_task(_write_impression_bg(session_id))

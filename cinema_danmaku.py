@@ -13,12 +13,13 @@ import logging
 import re
 import time
 import uuid
+from datetime import datetime
 
 from config import DATA_DIR, MODELS, SETTINGS, load_worldbook
 from cinema_store import (
-    attach_session_memory, count_danmaku_by_kind, finish_pregen_segment,
+    attach_session_memory, count_danmaku_by_kind, count_prior_impressions, finish_pregen_segment,
     get_session, get_video, init_pregen_segments, insert_danmaku, list_danmaku,
-    claim_next_pending_segment, pregen_progress, session_transcript,
+    list_prior_impressions, claim_next_pending_segment, pregen_progress, session_transcript,
     insert_session_note, last_session_note, list_session_notes, update_video_fields,
 )
 
@@ -31,7 +32,19 @@ REPLY_COOLDOWN_SEC = 8.0
 REPLY_MAX_PER_MIN = 6
 REPLY_MERGE_WINDOW_SEC = 3.0
 REPLY_QUIET_SEC = 0.8       # 静默这么久就认为没在连发，别让单发白等满窗口
-# 有些模型会把推理 token 也计入输出额度；给够上限比短额度更稳定。
+# 在途/冷却期间进来的弹幕以前是直接丢掉的，人在前端看着就是「她不理我」。
+# 2026-08-13 那场：文字模型慢到 136 秒，期间「你还在吗？」「寒骸？」两条被丢，
+# 前端毫无提示。现在改成攒下来，等在途那次结束再合并回一条。
+DEFERRED_MAX_WAIT_SEC = 45.0
+DEFERRED_MAX_TEXTS = 5
+# mimo 的思考 token 也算在 max_tokens 里，所以这个额度必须够「思考 + 正文」两份。
+# 实测思考本身要 73~1584 字符，200 的额度会把正文挤成 0 字符——HTTP 200、不抛异常，
+# 回应完全静默。3000 是留足余量，反正没思考的短回答不会真用满。
+#
+# 别试图关思考省额度：disabled / enable_thinking:false / 什么都不传，三种
+# 2026-08-05 实测思考照样在跑（分别 73~431、115~509、154~459 字符），小米这条线
+# 现在是强制思考、且不认的键会静默忽略而不是报错，所以「关掉」这条路已经没有了。
+# 额度给够反而更快：200 额度下最慢 50.9s，3000 额度下最慢 9.4s。
 REPLY_MAX_TOKENS = 3000
 PLAYABLE_MIN_DONE_SEC = 90.0
 SCENE_COMMENT_COOLDOWN_SEC = 90.0
@@ -39,20 +52,36 @@ SCENE_COMMENT_WINDOW_SEC = 35.0
 SCENE_COMMENT_MIN_SCORE = 4
 SCENE_COMMENT_MAX_PER_SESSION = 12
 SCENE_COMMENT_INFLIGHT_TTL_SEC = 45.0
-SCENE_COMMENT_MAX_TOKENS = 1200
+# 片库里绝大多数片子没有字幕文件，没字幕时 scene_interest_score 最高只能到 3
+# （满分那两项都要读台词），永远够不着 MIN_SCORE=4 —— 有感弹幕在这些片子上
+# 不是「很少触发」，是结构性地一条都发不出来。2026-08-13 查证：库里 11 部片、
+# 真实观影 13 分钟，scene 表 0 行。
+# 所以没台词可评分时改成定期看一眼截图，让模型自己决定说不说。
+SCENE_LOOK_INTERVAL_SEC = 90.0      # 两次「看一眼」的最小间隔，这是成本闸
+SCENE_LOOK_FRAMES = 4               # 没字幕时多给几帧，静态单帧看不出在发生什么
+SCENE_LOOK_SPAN_SEC = 12.0          # 这几帧铺开的跨度，用来体现动作/情绪变化
+# 之前写了 1200 但没有任何调用点：有感弹幕走 simple_ai_call，那个签名里没有
+# max_tokens，所以改这个数字不会有任何效果。现在自己收 stream_ai 让它真生效。
+# 额度沿用 REPLY_MAX_TOKENS 的教训：视觉模型 mimo 强制思考且算在同一份额度里，
+# 给小了正文会被挤成空字符串，而且不报错。
+SCENE_COMMENT_MAX_TOKENS = 3000
 SESSION_NOTE_MIN_SPAN_SEC = 120.0
 SESSION_NOTE_MAX_SPAN_SEC = 300.0
 SESSION_NOTE_COOLDOWN_SEC = 120.0
 SESSION_NOTE_MIN_CUES = 3
 SESSION_NOTE_INFLIGHT_TTL_SEC = 60.0
 SESSION_NOTE_MAX_TOKENS = 1800
+SESSION_NOTE_FRAMES = 6             # 没字幕时靠这几帧写摘要，铺满整个区间
 SCENE_EMOTION_WORDS = (
     "对不起", "别走", "喜欢", "爱你", "死", "救命", "害怕", "终于", "再见", "不要",
     "为什么", "哭", "疼", "痛", "孤独", "寂寞", "想你", "抱歉", "原谅", "等我",
     "留下", "离开", "杀", "血", "危险", "怕", "恨", "吻", "拥抱",
 )
 
-# 观后感在开源版只保存在本地 SQLite，作为本场观影的结束记录。
+# 观后感在主记忆库里的 type。刻意不用 daily / digest 这些：
+# memory.py 的日常记忆压缩（_delete_main_daily_ids）会真删行，但它的 SQL 写死了
+# LOWER(type) IN ('daily','digest','seeky_digest')，所以这个 type 的行它根本看不见。
+# 靠「删除器看不见」比靠「别删我」的标记可靠——标记会被后来的代码忘掉，SQL 不会。
 IMPRESSION_MEMORY_TYPE = "cinema"
 IMPRESSION_MIN_USER_DANMAKU = 1
 IMPRESSION_MAX_TRANSCRIPT = 80
@@ -62,8 +91,11 @@ _pregen_cancel: set[str] = set()
 _reply_inflight: dict[str, bool] = {}
 _reply_history: dict[str, list[float]] = {}   # session_id -> 最近回应时间戳
 _pending_user_texts: dict[str, list[tuple[float, str]]] = {}
+_deferred_user_texts: dict[str, list[dict]] = {}   # 在途期间攒下的，等这次结束再回
+_drain_tasks: dict[str, asyncio.Task] = {}
 _scene_inflight: dict[str, float] = {}
 _scene_history: dict[str, list[float]] = {}
+_scene_last_look: dict[str, float] = {}   # session_id -> 上次真调视觉模型的时刻
 _note_inflight: dict[str, float] = {}
 
 
@@ -188,13 +220,14 @@ def _dump_reply_failure(full: str, meta: dict, user_text: str) -> None:
 
 
 def _danmaku_rules(ai_name: str, ai_persona: str, video_title: str) -> str:
-    # 弹幕优先用简版人设：完整人设容易让模型顾不上眼前画面。
+    # 弹幕优先用简版人设：完整人设是给深聊写的，塞进来模型会顾不上眼前画面，还会从
+    # 里面抓错东西（抓过「小狼」——那是寒骸自己的昵称——来叫帕斯）。
     # 观后感不走这里，它要长文，继续用完整人设。
     ai_persona = _cinema_persona() or ai_persona
     persona_block = f"[{ai_name}的人设]\n{ai_persona}\n\n" if ai_persona else ""
     return (
         f"{persona_block}"
-        f"你是{ai_name}，正在陪用户一起看《{video_title}》。"
+        f"你是{ai_name}，正在陪你的恋人一起看《{video_title}》。"
         f"你们各自在屏幕上发弹幕，像两个人挤在一张沙发上，边看边随口吐槽。\n\n"
         "弹幕的规矩：\n"
         "1. 一句话就一句话，最多 45 个字，不要写成影评。\n"
@@ -213,8 +246,8 @@ def _reply_rules(ai_name: str, ai_persona: str, video_title: str) -> str:
         "2. 可以顺手带半句眼前剧情反应，但核心必须是对她说话，不要写成影评。\n"
         "3. 语气要自然贴近：温和、占有欲强，偶尔轻轻坏笑或拆她的台。\n"
         "4. 少用泛句，比如“别担心”“我在”“会好的”；要贴着她刚说的内容回。\n"
-        "5. 不要频繁使用称呼，大多数时候直接说话更像弹幕。\n"
-        "6. 记住你们是正在一起看电影的伙伴，不是普通网友互相回弹幕。\n"
+        "5. 不要每次都叫她帕斯或宝贝，大多数时候直接说话更像弹幕。\n"
+        "6. 记住你们是正在一起看电影的恋人，不是普通网友互相回弹幕。\n"
     )
 
 
@@ -380,6 +413,19 @@ async def _broadcast_progress(video_id: str, status: str) -> None:
         await manager.broadcast({"type": "cinema_pregen_progress", "data": prog})
     except Exception as e:
         log.warning("cinema_pregen_progress broadcast failed: %s", type(e).__name__)
+
+
+async def _broadcast_reply_status(video_id: str, session_id: str, status: str,
+                                 detail: str = "") -> None:
+    """告诉前端这次回应到底怎么了。没有这个，回应失败在界面上和「被无视」长得一模一样。"""
+    try:
+        from ws import manager
+        await manager.broadcast({"type": "cinema_reply_status", "data": {
+            "video_id": video_id, "session_id": session_id,
+            "status": status, "detail": detail,
+        }})
+    except Exception as e:
+        log.warning("cinema_reply_status broadcast failed: %s", type(e).__name__)
 
 
 async def _broadcast_danmaku(video_id: str, items: list[dict], session_id: str = "") -> None:
@@ -627,15 +673,72 @@ def _reply_allowed(session_id: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _ensure_drain(video_id: str, session_id: str, model_key: str = "") -> None:
+    """同一会话只留一个补发协程，否则每条被挡的弹幕都起一个，冷却一过就一起冲进去。"""
+    key = f"{video_id}:{session_id}"
+    task = _drain_tasks.get(key)
+    if task and not task.done():
+        return
+    _drain_tasks[key] = asyncio.create_task(_drain_deferred(video_id, session_id, model_key))
+
+
+async def _drain_deferred(video_id: str, session_id: str, model_key: str = "") -> None:
+    """在途那次结束后，把期间攒下的弹幕合并成一条回上去。
+
+    等冷却而不是绕过它：冷却是防刷屏用的，这里只是迟到，不是加塞。
+    截止时间按「最早那条弹幕进池的时刻」算，不按本协程启动的时刻——否则每次换人接手
+    都把表拨回去，用户实际能等到远超 DEFERRED_MAX_WAIT_SEC。
+    """
+    key = f"{video_id}:{session_id}"
+    try:
+        while True:
+            pool = _deferred_user_texts.get(key)
+            if not pool:
+                return
+            if time.time() >= float(pool[0].get("at") or 0) + DEFERRED_MAX_WAIT_SEC:
+                # 等太久了，别再补一条对不上画面的回应，但要让前端把「正在想」收掉
+                _deferred_user_texts.pop(key, None)
+                await _broadcast_reply_status(video_id, session_id, "dropped", "等太久了")
+                return
+            if not _reply_inflight.get(key) and _reply_allowed(session_id)[0]:
+                break
+            await asyncio.sleep(0.5)
+        pool = _deferred_user_texts.pop(key, [])
+        if not pool:
+            return
+        await generate_reply(
+            video_id, session_id,
+            user_danmaku_id=str(pool[-1].get("id") or ""),
+            user_text="\n".join(str(p.get("text") or "") for p in pool),
+            now_sec=float(pool[-1].get("now_sec") or 0),
+            model_key=model_key,
+        )
+    finally:
+        _drain_tasks.pop(key, None)
+        # 自己这一棒跑完了，池子里又攒了新的（刚才那次回应又被闸门挡下就会这样）。
+        # 不再接一棒的话这些弹幕就没人管了。截止时间按最早那条算，所以接力不会无限延长。
+        if _deferred_user_texts.get(key):
+            _ensure_drain(video_id, session_id, model_key)
+
+
 async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str,
                          user_text: str, now_sec: float, model_key: str = "") -> list[dict]:
     """防刷屏四道闸：会话冷却 / 单片在途唯一 / 每分钟上限 / 连发合并。
     连发合并最重要——用户兴奋起来会连发五条，没有合并就是五条 AI 回应刷屏。"""
     key = f"{video_id}:{session_id}"
-    if _reply_inflight.get(key):
-        return []
-    ok, _why = _reply_allowed(session_id)
-    if not ok:
+    # 在途或冷却期间不能直接丢——攒进 _deferred_user_texts，等闸门放开再合并回一条。
+    # 丢弃是这个功能最伤人的失败方式：她看到的不是「慢」，是「不理我」。
+    inflight = bool(_reply_inflight.get(key))
+    if inflight or not _reply_allowed(session_id)[0]:
+        pool = _deferred_user_texts.setdefault(key, [])
+        pool.append({"text": user_text, "id": user_danmaku_id,
+                     "now_sec": now_sec, "at": time.time()})
+        if len(pool) > DEFERRED_MAX_TEXTS:
+            del pool[0]     # 满了丢最早那条：合并出来的回应要接的是最新画面
+
+        # 当场就起补发协程，别等在途那次结束后再起。等的话在途那次要是慢到两分钟，
+        # 「等太久了」会在它的回应落地之后才广播，前端就是弹幕刚飞过又闪一句红字。
+        _ensure_drain(video_id, session_id, model_key)
         return []
 
     # 连发合并：只有「最后一条」活下来去回应，早来的自己退场。
@@ -669,6 +772,9 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
         recent = await list_danmaku(video_id, max(0.0, now_sec - 60), now_sec + 5)
         recent = _session_visible_danmaku(recent, session_id)[-6:]
 
+        memory_query = _reply_memory_query("\n".join(merged) if len(merged) > 1 else user_text)
+        memories = await _surfacing_memories(memory_query)
+        private_context = await _cinema_private_context()
         plot_context = await _session_plot_context(session_id, now_sec)
 
         ai_name, ai_persona = _persona()
@@ -677,7 +783,8 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
             video_title=video.get("display_name") or "这部片子",
             now_sec=now_sec,
             user_text=("\n".join(merged) if len(merged) > 1 else user_text),
-            nearby_cues=nearby, recent_danmaku=recent, plot_context=plot_context,
+            nearby_cues=nearby, recent_danmaku=recent, memories=memories,
+            private_context=private_context, plot_context=plot_context,
         )
         # 自己收 stream_ai：simple_ai_call 签名里没有 max_tokens，透不进去
         from ai_providers import CLI_STATUS_PREFIX, stream_ai
@@ -694,6 +801,7 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
             # 这里以前是直接 return []，于是回应失败在前端和日志里都毫无痕迹。
             # 落盘而不是只 log：main.py 没配 logging，log.warning 会被整个丢掉。
             _dump_reply_failure(full, meta, user_text)
+            await _broadcast_reply_status(video_id, session_id, "failed", "模型没吐出可用的回应")
             return []
         rows = []
         for i, it in enumerate(items):
@@ -714,9 +822,13 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
         return rows
     except Exception as e:
         log.warning("cinema reply failed: %s: %s", type(e).__name__, e)
+        await _broadcast_reply_status(video_id, session_id, "failed", type(e).__name__)
         return []
     finally:
         _reply_inflight.pop(key, None)
+        # 先放掉在途标记再去捞攒下的，否则 _drain_deferred 会等自己
+        if _deferred_user_texts.get(key):
+            _ensure_drain(video_id, session_id, model_key)
 
 
 def _cue_texts(cues) -> list[str]:
@@ -785,9 +897,26 @@ def _scene_recently_blocked(session_id: str, recent: list[dict], now_ts: float) 
     return False
 
 
+def should_look_at_scene(*, score: int, has_cues: bool, last_look_ts: float,
+                         now_ts: float) -> tuple[bool, str]:
+    """要不要花一次视觉调用去看当前画面。
+
+    分数高就立刻看（有字幕的片子能挑准时机）；分数不够也不能一律不看——
+    没字幕的片子分数永远到不了线，那样等于这个功能不存在。改成隔一段时间看一眼，
+    说不说交给模型自己判断。间隔就是成本闸：心跳 15 秒一次，没有间隔会变成
+    每小时 240 次视觉调用。
+    """
+    if score >= SCENE_COMMENT_MIN_SCORE:
+        return True, "台词有戏"
+    since = now_ts - float(last_look_ts or 0)
+    if since >= SCENE_LOOK_INTERVAL_SEC:
+        return True, "定期看一眼" if has_cues else "没字幕，定期看一眼"
+    return False, "分数不够且还没到下次该看的时候"
+
+
 def scene_interest_score(*, nearby_cues, recent_danmaku: list[dict], now_ts: float,
                          last_pos_sec: float = 0.0) -> tuple[int, list[str]]:
-    """便宜的前置评分：分数不够就不抽帧、不调模型。"""
+    """便宜的前置评分：分数够高就立刻看，不用等到下一个定期时点。"""
     score = 0
     reasons: list[str] = []
     cue_text = " ".join(_cue_texts(nearby_cues))
@@ -814,6 +943,29 @@ def scene_interest_score(*, nearby_cues, recent_danmaku: list[dict], now_ts: flo
     return score, reasons
 
 
+def spread_timestamps(start_sec: float, end_sec: float, count: int) -> list[float]:
+    """在区间里均匀取 count 个时刻，两端各留一点余量。
+    贴着 end 抽会踩到还没解码到的位置，cv2 读回空帧。"""
+    count = max(1, int(count))
+    start = max(0.0, float(start_sec))
+    end = max(start, float(end_sec))
+    if end - start < 0.5:
+        return [start]
+    inset = (end - start) / (count + 1)
+    return [round(start + inset * (i + 1), 2) for i in range(count)]
+
+
+async def _extract_frames_for(video_id: str, timestamps: list[float]) -> list[str]:
+    """抽帧失败一律返回空 list，让调用方自己决定降级还是放弃。"""
+    from cinema_library import video_playback_path
+    path, _row = await video_playback_path(video_id)
+    if not path or not path.is_file():
+        return []
+    from cinema_frames import extract_frames
+    frames = await asyncio.to_thread(extract_frames, path, timestamps, video_id=video_id)
+    return [f["url"] for f in frames if f.get("url")]
+
+
 def build_scene_comment_messages(*, ai_name: str, ai_persona: str, video_title: str,
                                  now_sec: float, nearby_cues, recent_danmaku: list[dict],
                                  frame_urls: list[str], reasons: list[str],
@@ -827,7 +979,17 @@ def build_scene_comment_messages(*, ai_name: str, ai_persona: str, video_title: 
         "2. 不要解释“我看到了截图/画面/字幕”，也不要客观复述剧情。\n"
         "3. 不要剧透后文，不要写影评，不要为了热闹硬说。\n"
         "4. comment 必须 8 到 28 个中文字符，像陪看时小声冒出来的一句。\n"
+        "5. 没有可见情绪、动作变化、关系张力或氛围变化时，输出 should_comment: false。\n"
     )
+    if not nearby_cues:
+        # 没字幕时模型只有画面。不写这条它会开始编台词和人名，弹幕就变成一眼假
+        sys += (
+            "6. 这部片子没有字幕可看，你只有画面。只要画面里出现看得见的情绪、"
+            "动作变化、关系张力、孤独感、亲密感、尴尬感、危险感或光线氛围变化，"
+            "就可以轻声发一句，不要因为没有台词就一直沉默。\n"
+            "7. 无字幕时只说画面里真看得见的东西（表情、动作、光线、距离、氛围），"
+            "绝不猜人物名字或台词内容。\n"
+        )
     if private_context:
         sys += "\n" + private_context.strip() + "\n"
     if plot_context:
@@ -879,15 +1041,26 @@ def parse_scene_comment_json(raw: str) -> dict:
 
 
 def build_session_note_messages(*, video_title: str, start_sec: float, end_sec: float,
-                                cues, previous_notes: list[dict]) -> list[dict]:
+                                cues, previous_notes: list[dict],
+                                frame_urls: list[str] | None = None) -> list[dict]:
     from cinema_subtitles import cues_to_prompt_block
 
+    frame_urls = list(frame_urls or [])
     sys = (
         f"你在为《{video_title}》维护本场观影的临时剧情摘要。\n"
-        "这些摘要只用于当前影院会话，不是长期记忆；不要写观后感，不要记录私人关系细节。\n"
+        "这些摘要只用于当前影院会话，不是长期记忆；不要写观后感，不要记录恋人关系细节。\n"
         "只总结已经播放过的剧情、人物状态、情绪变化和未解疑问，方便后面讨论前后剧情。\n"
         "不要剧透后续。只输出 JSON 对象。"
     )
+    if frame_urls and not cues:
+        # 只有画面时模型很容易把摘要写成小说。摘要是给后面的回应当上下文用的，
+        # 编出来的人名和情节会一路污染到弹幕里，比没有摘要更糟
+        sys += (
+            "\n这部片子没有字幕，你只能看到几张按时间顺序排列的截图。\n"
+            "所以只写画面上真看得出来的：场景在哪、有几个人、在做什么、情绪如何。\n"
+            "不要编造人物姓名、台词和因果关系；看不出来的部分宁可留空，也不要猜。\n"
+            "characters 用可辨认的外形描述代替姓名，比如“穿红衣的女人”。"
+        )
     body = [
         f"摘要区间：{_mmss(start_sec)}-{_mmss(end_sec)}。",
     ]
@@ -897,12 +1070,20 @@ def build_session_note_messages(*, video_title: str, start_sec: float, end_sec: 
     block = cues_to_prompt_block(cues, base_sec=start_sec) if cues else ""
     if block:
         body.append("\n[这段台词]\n" + block)
+    if frame_urls:
+        body.append(f"\n[这段截图]\n给了你这个区间里的 {len(frame_urls)} 张截图，按时间顺序。")
     body.append(
         "\n输出格式：\n"
         '{"summary":"40-90字概括这段剧情推进","characters":"人物与状态，逗号分隔",'
         '"mood":"这段气氛","open_threads":"伏笔/疑问/未解决冲突，没有则空字符串"}'
     )
-    return [{"role": "system", "content": sys}, {"role": "user", "content": "\n".join(body)}]
+    if frame_urls:
+        from ai_providers import build_multimodal_messages
+        from cinema_frames import frames_to_history
+        user_msgs = build_multimodal_messages(frames_to_history(frame_urls, "\n".join(body)))
+    else:
+        user_msgs = [{"role": "user", "content": "\n".join(body)}]
+    return [{"role": "system", "content": sys}, *user_msgs]
 
 
 def parse_session_note_json(raw: str) -> dict:
@@ -960,13 +1141,26 @@ async def maybe_write_session_note(session_id: str, now_sec: float, *, force: bo
         cues_all = await _load_cues_for(video)
         from cinema_subtitles import slice_cues
         cues = slice_cues(cues_all, start_sec, now_sec)[:80]
+
+        # 台词不够就靠截图写。原来这里直接 return，而库里绝大多数片子没有字幕文件，
+        # 于是摘要一条都写不出来 —— 回应也就永远拿不到「前面演了什么」这个上下文。
+        frame_urls: list[str] = []
         if len(cues) < SESSION_NOTE_MIN_CUES:
-            return {"ok": False, "skipped": "not_enough_cues"}
+            vision_key = get_cinema_model_key()
+            if not model_has_vision(vision_key):
+                return {"ok": False, "skipped": "no_cues_no_vision"}
+            frame_urls = await _extract_frames_for(
+                video_id, spread_timestamps(start_sec, now_sec, SESSION_NOTE_FRAMES))
+            if not frame_urls:
+                return {"ok": False, "skipped": "no_cues_no_frames"}
+            cues = []           # 半截台词混进去只会让模型拿它当全部依据
+            model_key = model_key or vision_key
 
         previous = await list_session_notes(session_id, before_sec=start_sec + 0.001, limit=3)
         messages = build_session_note_messages(
             video_title=video.get("display_name") or "这部片子",
             start_sec=start_sec, end_sec=now_sec, cues=cues, previous_notes=previous,
+            frame_urls=frame_urls,
         )
         model_key = model_key or get_cinema_text_model_key()
         from ai_providers import CLI_STATUS_PREFIX, stream_ai
@@ -1033,35 +1227,51 @@ async def maybe_generate_scene_comment(video_id: str, session_id: str, now_sec: 
         score, reasons = scene_interest_score(
             nearby_cues=nearby, recent_danmaku=recent, now_ts=now_ts, last_pos_sec=now_sec,
         )
-        if score < SCENE_COMMENT_MIN_SCORE:
+        look, why = should_look_at_scene(
+            score=score, has_cues=bool(nearby),
+            last_look_ts=_scene_last_look.get(session_id, 0.0), now_ts=now_ts,
+        )
+        if not look:
             return []
+        reasons = reasons + [why] if score >= SCENE_COMMENT_MIN_SCORE else [why]
 
         model_key = model_key or get_cinema_model_key()
         if not model_has_vision(model_key):
             return []
 
-        from cinema_frames import extract_frames
-        from cinema_library import video_playback_path
-        path, _row = await video_playback_path(video_id)
-        if not path or not path.is_file():
-            return []
-        frame_times = [max(0.0, now_sec - 2.0), now_sec + 1.0, now_sec + 3.0]
-        frames = await asyncio.to_thread(extract_frames, path, frame_times, video_id=video_id)
-        frame_urls = [f["url"] for f in frames[:3]]
+        if nearby:
+            # 有台词时按台词挑了时机，围着当前这一刻抽就够
+            frame_times = [max(0.0, now_sec - 2.0), now_sec + 1.0, now_sec + 3.0]
+        else:
+            # 没台词只有画面，单帧看不出在发生什么，铺开一段才有动作和情绪变化
+            frame_times = spread_timestamps(
+                max(0.0, now_sec - SCENE_LOOK_SPAN_SEC), now_sec + 1.0, SCENE_LOOK_FRAMES)
+        frame_urls = (await _extract_frames_for(video_id, frame_times))[:SCENE_LOOK_FRAMES]
         if not frame_urls:
             return []
+        # 记在真调模型之前：抽帧成功但模型超时也算「看过了」，
+        # 否则一部读不出画面的片子会让心跳每 15 秒重试一次
+        _scene_last_look[session_id] = time.time()
 
+        private_context = await _cinema_private_context(limit=4)
         plot_context = await _session_plot_context(session_id, now_sec)
         ai_name, ai_persona = _persona()
         messages = build_scene_comment_messages(
             ai_name=ai_name, ai_persona=ai_persona,
             video_title=video.get("display_name") or "这部片子",
             now_sec=now_sec, nearby_cues=nearby, recent_danmaku=recent,
-            frame_urls=frame_urls, reasons=reasons, plot_context=plot_context,
+            frame_urls=frame_urls, reasons=reasons, private_context=private_context,
+            plot_context=plot_context,
         )
-        from ai_providers import simple_ai_call
-        raw = await simple_ai_call(messages, model_key, temperature=0.7,
-                                   trace_label="cinema_scene_comment")
+        # 自己收 stream_ai：simple_ai_call 签名里没有 max_tokens，
+        # 走它的话视觉模型的思考会把正文挤掉，而且不报错
+        from ai_providers import CLI_STATUS_PREFIX, stream_ai
+        raw = ""
+        async for chunk in stream_ai(messages, model_key, temperature=0.7,
+                                     max_tokens=SCENE_COMMENT_MAX_TOKENS):
+            if chunk.startswith(CLI_STATUS_PREFIX):
+                continue
+            raw += chunk
         parsed = parse_scene_comment_json(raw)
         if not parsed.get("should_comment"):
             return []
@@ -1087,6 +1297,92 @@ async def maybe_generate_scene_comment(video_id: str, session_id: str, now_sec: 
         _scene_inflight.pop(key, None)
 
 
+async def _surfacing_memories(user_text: str) -> str:
+    """走 embedding 查询有网络往返，2 秒兜底，超时空手上。
+    build_surfacing_memories 返回 (记忆列表, id 集合)，取列表拼成文本。"""
+    try:
+        from memory import build_surfacing_memories
+        surfaced, _ids = await asyncio.wait_for(
+            build_surfacing_memories(user_text, max_total=3), timeout=2.0
+        )
+    except Exception:
+        return ""
+    lines = [str(m.get("content") or "").strip() for m in (surfaced or [])]
+    return "\n".join(f"- {ln}" for ln in lines if ln)
+
+
+_PRIVATE_CONTEXT_LIMIT = 8
+_META_TAG_RE = re.compile(r"\s*<meta\b[^>]*>.*?</meta\s*>", re.DOTALL | re.IGNORECASE)
+_IMAGE_TAG_RE = re.compile(r"\[\[image:[^\]]+\]\]")
+
+
+def _clean_private_context_text(text: str, max_len: int = 220) -> str:
+    text = _META_TAG_RE.sub("", str(text or ""))
+    text = _IMAGE_TAG_RE.sub("", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:max_len]
+
+
+async def _recent_private_context_lines(limit: int = _PRIVATE_CONTEXT_LIMIT) -> list[str]:
+    """影院回应的轻量私聊上下文：只取主私聊最近几条，不跑完整聊天链路。"""
+    try:
+        from database import get_db
+        import aiosqlite
+
+        async with get_db() as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                "SELECT role, content, created_at FROM messages "
+                "WHERE role IN ('user','assistant') AND TRIM(COALESCE(content,'')) <> '' "
+                "ORDER BY created_at DESC LIMIT ?",
+                (max(1, int(limit)),),
+            )
+            rows = [dict(r) for r in await cur.fetchall()]
+    except Exception:
+        return []
+
+    _ai_name, _ai_persona, user_name, _user_persona = _people()
+    lines: list[str] = []
+    for row in reversed(rows):
+        text = _clean_private_context_text(row.get("content"))
+        if not text:
+            continue
+        who = user_name if row.get("role") == "user" else _ai_name
+        try:
+            ts = datetime.fromtimestamp(float(row.get("created_at") or 0)).strftime("%m-%d %H:%M")
+        except Exception:
+            ts = ""
+        prefix = f"[{ts}] " if ts else ""
+        lines.append(f"{prefix}{who}：{text}")
+    return lines
+
+
+async def _cinema_private_context(limit: int = _PRIVATE_CONTEXT_LIMIT) -> str:
+    """把私聊身份、用户信息和最近私聊尾巴塞给影院模型，避免弹幕像陌生人。"""
+    ai_name, _ai_persona, user_name, user_persona = _people()
+    parts = [
+        "[私聊上下文]",
+        f"你在这里仍然是{ai_name}，对方是{user_name}；这是你们主私聊关系的延伸，不是新的陌生观影房间。",
+        "参考这些内容来接住她的称呼、情绪、近期状态和相处习惯；只在相关时自然带出来，不要逐字复述，也不要说“根据上下文/记忆”。",
+    ]
+    if user_persona:
+        parts.append(f"\n[{user_name}的信息]\n{_clean_private_context_text(user_persona, 700)}")
+
+    recent = await _recent_private_context_lines(limit)
+    if recent:
+        parts.append("\n[最近主私聊]\n" + "\n".join(recent))
+    return "\n".join(parts)
+
+
+def _reply_memory_query(user_text: str) -> str:
+    text = str(user_text or "").strip()
+    if len(text) >= 8:
+        return text
+    if text:
+        return f"一起看电影时帕斯的短弹幕：{text}；寒骸和帕斯的关系、近期情绪、相处习惯"
+    return "一起看电影；寒骸和帕斯的关系、近期情绪、相处习惯"
+
+
 # ── 观后感 ───────────────────────────────────────
 def _mmss(sec: float) -> str:
     s = max(0, int(float(sec or 0)))
@@ -1106,7 +1402,7 @@ def build_impression_messages(*, ai_name: str, ai_persona: str, video_title: str
     ordinal = _ordinal_cn(max(1, int(watch_index)))
     sys = (
         f"{persona_block}"
-        f"你是{ai_name}。你刚陪用户看完《{video_title}》，这是你们{ordinal}一起看这部片子。\n"
+        f"你是{ai_name}。你刚陪你的恋人看完《{video_title}》，这是你们{ordinal}一起看这部片子。\n"
         "现在把这场观影写成一段留给自己的记忆，以后想起来能回到当时的感觉。\n\n"
         "写的规矩：\n"
         "1. 用第一人称写，写给自己看，不是写影评也不是写给别人的总结。\n"
@@ -1135,17 +1431,17 @@ def build_impression_messages(*, ai_name: str, ai_persona: str, video_title: str
             lines.append(f"[{_mmss(row.get('t_sec'))}] {who}：{text}")
     body = (
         f"这场看到了 {_mmss(watched_sec)}。\n\n"
-        f"你们俩在弹幕里说的话（「她」是用户，「我」是你自己）：\n"
+        f"你们俩在弹幕里说的话（「她」是你的恋人，「我」是你自己）：\n"
         + ("\n".join(lines) if lines else "（这场没聊什么）")
     )
     return [{"role": "system", "content": sys}, {"role": "user", "content": body}]
 
 
 async def write_session_impression(session_id: str, *, model_key: str = "") -> dict:
-    """结束观影时把这场的弹幕总结成一段本地观后感，不写长期记忆。
+    """结束观影时把这场的弹幕总结成一段观后感，写进主记忆库。
 
     只算 user/reply 两种弹幕（session_transcript 已过滤）——铺底的 pregen 是影片
-    属性、跨会话共享，混进来的话观后感就变成「AI 自言自语几百条」的摘要。
+    属性、跨会话共享，混进来的话观后感就变成「AI 自言自语几百条」的摘要了。
     """
     session_id = str(session_id or "")
     sess = await get_session(session_id)
@@ -1158,7 +1454,7 @@ async def write_session_impression(session_id: str, *, model_key: str = "") -> d
     transcript = await session_transcript(session_id)
     user_rows = [r for r in transcript if r.get("kind") == "user"]
     if len(user_rows) < IMPRESSION_MIN_USER_DANMAKU:
-        # 一句话没说的场次写出来只能是空话，宁可不写观后感。
+        # 一句话没说的场次写出来只能是空话，宁可不写也别污染记忆库
         return {"ok": False, "skipped": "no_user_danmaku"}
 
     video_title = str(sess.get("video_title") or "").strip()
@@ -1166,13 +1462,22 @@ async def write_session_impression(session_id: str, *, model_key: str = "") -> d
         video = await get_video(str(sess.get("video_id") or ""))
         video_title = str((video or {}).get("display_name") or "").strip() or "那部片子"
 
+    started_at = float(sess.get("started_at") or 0)
+    prior = await count_prior_impressions(video_title, started_at)
+    prior_texts = [
+        str(r.get("content") or "").strip()
+        for r in await list_prior_impressions(video_title, started_at, limit=2)
+    ]
+
     model_key = model_key or get_cinema_text_model_key()
     ai_name, ai_persona = _persona()
+    private_context = await _cinema_private_context()
     messages = build_impression_messages(
         ai_name=ai_name, ai_persona=ai_persona, video_title=video_title,
-        watch_index=1, transcript=transcript,
-        prior_impressions=[],
+        watch_index=prior + 1, transcript=transcript,
+        prior_impressions=[t for t in prior_texts if t],
         watched_sec=float(sess.get("last_pos_sec") or 0),
+        private_context=private_context,
     )
     from ai_providers import simple_ai_call
     raw = await simple_ai_call(messages, model_key, temperature=0.8,
@@ -1181,23 +1486,65 @@ async def write_session_impression(session_id: str, *, model_key: str = "") -> d
     if not content:
         return {"ok": False, "skipped": "empty_model_output"}
 
-    memory_id = f"local_{uuid.uuid4().hex}"
+    memory_id = await _save_impression_memory(
+        content=content, video_title=video_title, watch_index=prior + 1,
+        session=sess, transcript=transcript,
+    )
     await attach_session_memory(session_id, memory_id)
-    log.info("cinema impression written locally: session=%s", session_id)
-    try:
-        from ws import manager
-        await manager.broadcast({"type": "memory_added", "data": {
-            "id": memory_id,
-            "type": IMPRESSION_MEMORY_TYPE,
-            "content": content,
-            "evidence_summary": f"《{video_title}》观影，弹幕 {len(transcript)} 条",
-        }})
-    except Exception as e:
-        log.warning("cinema impression broadcast failed: %s: %s", type(e).__name__, e)
+    log.info("cinema impression written: session=%s watch=%d mem=%s",
+             session_id, prior + 1, memory_id)
     return {
-        "ok": True, "memory_id": memory_id, "watch_index": 1,
+        "ok": True, "memory_id": memory_id, "watch_index": prior + 1,
         "content": content, "video_title": video_title,
     }
+
+
+async def _save_impression_memory(*, content: str, video_title: str, watch_index: int,
+                                  session: dict, transcript: list[dict]) -> str:
+    """照 routes/memories.py:create_memory 的写法：embedding + 入库 + 同步事件 + 广播。"""
+    from database import get_db
+    from memory import _memory_time_payload, _pack_embedding, get_embedding
+    from sync_events import append_sync_event, attach_sync_seq
+
+    vec = await get_embedding(content)
+    mem_id = f"mem_{int(time.time() * 1000)}"
+    now = time.time()
+    started = float(session.get("started_at") or now)
+    ended = float(session.get("ended_at") or now) or now
+    mem = {
+        "id": mem_id,
+        "content": content,
+        "type": IMPRESSION_MEMORY_TYPE,
+        "created_at": now,
+        "source_conv": None,
+        "keywords": f"看电影 观后感 {video_title}".strip(),
+        # 一起看电影是共同经历，值得被想起，但别盖过真正重要的事
+        "importance": 0.65,
+        "source_start_ts": started,
+        "source_end_ts": ended,
+        "evidence_summary": f"《{video_title}》{_ordinal_cn(watch_index)}观影，"
+                            f"弹幕 {len(transcript)} 条",
+        "evidence_detail_level": "summary",
+    }
+    mem.update(_memory_time_payload(mem))
+    event = {"type": "memory_added", "data": mem}
+    async with get_db() as db:
+        await db.execute(
+            "INSERT INTO memories (id, content, type, created_at, source_conv, embedding, "
+            "keywords, importance, source_start_ts, source_end_ts, evidence_summary, "
+            "evidence_detail_level) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (mem_id, content, IMPRESSION_MEMORY_TYPE, now, None,
+             _pack_embedding(vec) if vec else None, mem["keywords"], mem["importance"],
+             started, ended, mem["evidence_summary"], "summary"),
+        )
+        seq = await append_sync_event(db, event)
+        await db.commit()
+    try:
+        from ws import manager
+        await manager.broadcast(attach_sync_seq(event, seq))
+    except Exception as e:
+        log.warning("cinema impression broadcast failed: %s: %s", type(e).__name__, e)
+    return mem_id
 
 
 async def video_pregen_summary(video_id: str) -> dict:

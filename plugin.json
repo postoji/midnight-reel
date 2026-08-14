@@ -1,0 +1,55 @@
+{
+  "name": "rose-cinema",
+  "display_name": "一起看电影",
+  "version": "0.1.0",
+  "kind": "aion-chat-plugin",
+  "description": "私有玫瑰的一起看电影模块：本地片库、视频播放、铺底弹幕、实时回应、无字幕视觉主动弹幕和观后感记忆。",
+  "entry": {
+    "router_module": "routes.cinema",
+    "router_variable": "router",
+    "page_route": "/cinema",
+    "page_file": "static/cinema.html"
+  },
+  "files": {
+    "modules": [
+      "cinema_danmaku.py",
+      "cinema_frames.py",
+      "cinema_library.py",
+      "cinema_store.py",
+      "cinema_subtitles.py",
+      "cinema_transcode.py",
+      "routes/cinema.py"
+    ],
+    "static": [
+      "static/cinema.html",
+      "static/cinema_danmaku.js"
+    ],
+    "tests": [
+      "tests/test_cinema*.py"
+    ]
+  },
+  "host_requirements": {
+    "project": "aion-chat",
+    "imports": [
+      "config",
+      "database",
+      "ai_providers",
+      "ws"
+    ],
+    "settings_keys": [
+      "cinema_root",
+      "cinema_model_key",
+      "cinema_text_model_key"
+    ]
+  },
+  "privacy": {
+    "ships_private_data": false,
+    "excluded": [
+      "data/",
+      "settings.json",
+      "*.db",
+      "movie files",
+      "api keys"
+    ]
+  }
+}

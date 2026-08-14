@@ -149,7 +149,7 @@ class TestDanmaku(StoreTestCase):
         self.assertEqual(rows[0]["session_id"], "")
 
     async def test_scene_bound_to_session(self):
-        """scene 是这次观影里 AI 被触动的主动话，不该像铺底一样跨场次共享。"""
+        """scene 是这次观影里寒骸被触动的主动话，不该像铺底一样跨场次共享。"""
         await self.add_video()
         await store.insert_danmaku([
             {"id": "s1", "video_id": "a" * 16, "t_sec": 8.0, "kind": "scene",

@@ -21,7 +21,7 @@ log = logging.getLogger("cinema")
 
 VIDEO_EXTS = {".mp4", ".m4v", ".webm", ".mkv", ".mov", ".avi"}
 SUBTITLE_EXTS = (".srt", ".vtt")     # 按后缀白名单，绝不用 mimetypes
-PROXY_SUBDIR = "_proxy"
+PROXY_SUBDIR = "_aion_proxy"
 CINEMA_DEFAULT_ROOT = Path("D:/Movies")
 
 _FINGERPRINT_BYTES = 1024 * 1024

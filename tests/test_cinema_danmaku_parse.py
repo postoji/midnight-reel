@@ -14,11 +14,15 @@ class TestParseDanmakuJson(unittest.TestCase):
             self.assertEqual(len(out), 2, raw[:30])
             self.assertEqual([o["text"] for o in out], ["第一条", "第二条"])
 
-    def test_array_extractor_keeps_all_items(self):
-        """数组响应必须按数组解析，不能只拿第一条。"""
-        from model_json import extract_json_value
+    def test_dict_extractor_silently_returns_first_item_only(self):
+        """锁死「别用 memory._parse_json_response 解数组」。
+
+        喂它一个 JSON 数组，它不返回 None，而是静默返回数组里的第一个元素——
+        结果每段只拿到 1 条弹幕且完全不报错，比返回 None 难查得多。
+        """
+        from memory import _parse_json_response
         raw = '[{"t":1,"text":"a"},{"t":2,"text":"b"}]'
-        self.assertEqual(len(extract_json_value(raw, expected_type=list)), 2)
+        self.assertEqual(_parse_json_response(raw), {"t": 1, "text": "a"})
 
         out = parse_danmaku_json(raw, start_sec=0.0, end_sec=180.0, max_items=10)
         self.assertEqual(len(out), 2)

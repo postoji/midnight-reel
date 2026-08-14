@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>玫瑰影院</title>
+<title>一起看电影</title>
 <link rel="stylesheet" href="/static/common.css">
 <style>
 .library-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -128,12 +128,33 @@
   background: var(--surface2); color: var(--text);
 }
 .chat-row.mine .chat-bubble { background: var(--accent); color: #fff; }
-/* 实时回应=暖粉，铺底=冷蓝灰。两者都是 AI 说的话，靠色温区分"当场回你"和"预先铺的" */
+/* 实时回应=暖粉，铺底=冷蓝灰。两者都是寒骸说的话，靠色温区分"当场回你"和"预先铺的" */
 .chat-row.ai .chat-bubble { background: rgba(217,115,143,0.16); }
 .chat-row.pregen .chat-bubble { background: rgba(120,145,180,0.15); }
 .chat-row.scene .chat-bubble { background: rgba(47,155,124,0.17); }
 /* 点一条跳到它出现的时间点 */
 .chat-row .chat-bubble { cursor: pointer; }
+
+/* 回应中提示：文字模型慢起来能到两分钟，没这条人会以为她不理你 */
+.reply-hint {
+  display: flex; align-items: center; gap: 7px; flex-shrink: 0;
+  padding: 8px 12px; font-size: 12px; color: var(--text3);
+  border-top: 1px solid var(--border); background: var(--surface2);
+}
+.reply-hint[hidden] { display: none; }
+.reply-hint.failed { color: #d98a8a; }
+.reply-hint .dots { display: inline-flex; gap: 3px; }
+.reply-hint.failed .dots { display: none; }
+.reply-hint .dots i {
+  width: 4px; height: 4px; border-radius: 50%; background: #d9738f;
+  animation: replyDot 1.2s ease-in-out infinite;
+}
+.reply-hint .dots i:nth-child(2) { animation-delay: 0.2s; }
+.reply-hint .dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes replyDot { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .reply-hint .dots i { animation: none; opacity: 0.7; }
+}
 
 /* 窄屏（手机竖屏）：侧栏改成底部抽屉，320px 一列在 400pt 宽上没法看 */
 @media (max-width: 720px) {
@@ -172,7 +193,7 @@
   <div id="libraryView" class="library-view">
     <div class="top-bar">
       <button class="back-btn" onclick="history.back()">‹</button>
-      <h2>🎬 玫瑰影院</h2>
+      <h2>🎬 一起看电影</h2>
     </div>
     <div class="page-content">
       <div class="impression-card" id="impressionCard" style="display:none">
@@ -181,7 +202,7 @@
           <button type="button" class="imp-close" onclick="dismissImpression()">×</button>
         </div>
         <div class="imp-body" id="impBody"></div>
-        <div class="imp-foot">仅保存在本场临时摘要中</div>
+        <div class="imp-foot">已存进记忆库 · <a href="/memory">去看看</a></div>
       </div>
       <div class="lib-status" id="libStatus">正在读取片库…</div>
       <div class="lib-actions">
@@ -222,6 +243,10 @@
         </div>
         <div class="chat-scroll" id="chatScroll">
           <div class="chat-empty" id="chatEmpty">飞过去的弹幕会在这里留一份。<br>点一条能跳回它出现的时间。</div>
+        </div>
+        <div class="reply-hint" id="replyHint" hidden>
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span id="replyHintText">寒骸正在想…</span>
         </div>
       </div>
     </div>
@@ -440,7 +465,7 @@ async function startSession(vid) {
     var res = await api('POST', '/api/cinema/sessions?video_id=' + encodeURIComponent(vid));
     sessionId = res.session_id || '';
   } catch (e) {
-    showToast('观影会话没建起来，AI 暂时不会回应你的弹幕');
+    showToast('观影会话没建起来，寒骸暂时不会回应你的弹幕');
   }
   pullDanmaku(true);
   if (heartbeatTimer) clearInterval(heartbeatTimer);
@@ -510,13 +535,13 @@ function chatRowNode(d) {
 
   var av = document.createElement('div');
   av.className = 'chat-av ' + (kind === 'user' ? 'me' : kind === 'reply' ? 'ai' : kind === 'scene' ? 'scene' : 'pregen');
-  av.textContent = kind === 'user' ? '我' : 'AI';
+  av.textContent = kind === 'user' ? '我' : '骸';
 
   var main = document.createElement('div');
   main.className = 'chat-main';
   var meta = document.createElement('div');
   meta.className = 'chat-meta';
-  meta.textContent = (kind === 'user' ? '我' : kind === 'reply' ? 'AI' : kind === 'scene' ? 'AI 有感' : '铺底')
+  meta.textContent = (kind === 'user' ? '我' : kind === 'reply' ? '寒骸' : kind === 'scene' ? '寒骸有感' : '铺底')
     + ' · ' + fmtClock(d.t_sec);
   var bubble = document.createElement('div');
   bubble.className = 'chat-bubble';
@@ -599,6 +624,41 @@ function chatReset() {
   $('chatCount').textContent = '';
 }
 
+/* 「寒骸正在想」提示。
+   兜底定时器是必需的：广播可能因为断线丢掉，没有它提示会一直挂着。 */
+var replyHintTimer = null;
+
+function showReplyHint() {
+  var box = $('replyHint');
+  if (!box) return;
+  box.hidden = false;
+  box.classList.remove('failed');
+  $('replyHintText').textContent = '寒骸正在想…';
+  if (replyHintTimer) clearTimeout(replyHintTimer);
+  // 后端最长等 45 秒补一条迟到回应，留够余量再自己收掉
+  replyHintTimer = setTimeout(function () {
+    failReplyHint('这次她没接上话');
+  }, 150000);
+}
+
+function hideReplyHint() {
+  var box = $('replyHint');
+  if (!box) return;
+  if (replyHintTimer) { clearTimeout(replyHintTimer); replyHintTimer = null; }
+  box.hidden = true;
+  box.classList.remove('failed');
+}
+
+function failReplyHint(text) {
+  var box = $('replyHint');
+  if (!box) return;
+  if (replyHintTimer) { clearTimeout(replyHintTimer); replyHintTimer = null; }
+  box.hidden = false;
+  box.classList.add('failed');
+  $('replyHintText').textContent = text || '这次她没接上话';
+  replyHintTimer = setTimeout(hideReplyHint, 6000);
+}
+
 /* 往前退 1 秒，让弹幕从右边重新飞进来，而不是正好卡在消失的边缘 */
 function seekTo(tSec) {
   var player = $('player');
@@ -636,8 +696,10 @@ async function sendDanmaku() {
       danmaku.markSeen(res.item.id);
       chatSeen[String(res.item.id)] = 1;
     }
+    if (res && res.replying) showReplyHint();
   } catch (e) {
     showToast('❌ ' + (e.message || '发送失败'));
+    hideReplyHint();
   }
   btn.disabled = false;
   input.focus();
@@ -675,12 +737,13 @@ async function closePlayer() {
   player.load();
   if (danmaku) danmaku.stop();
   if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = 0; }
+  hideReplyHint();
   $('playerView').classList.remove('on', 'fs');
   $('libraryView').style.display = '';
   if (sessionId) {
     var sid = sessionId;
     sessionId = '';
-    showToast('这场看完了，AI 在写观后感…');
+    showToast('这场看完了，寒骸在写观后感…');
     try { await api('POST', '/api/cinema/sessions/' + sid + '/end'); } catch (e) {}
   }
   currentVideo = null;
@@ -723,7 +786,15 @@ connectCommonWS(function (msg) {
         danmaku.pushLive(msg.data);
         // 侧栏用原始 t_sec，不跟着 pushLive 改戳：点它要跳回真正在吐槽的那一刻
         chatAdd(msg.data);
+        if (msg.data.kind === 'reply') hideReplyHint();
       }
+      break;
+    case 'cinema_reply_status':
+      if (!currentVideo || msg.data.video_id !== currentVideo.video_id) return;
+      if (msg.data.session_id && msg.data.session_id !== sessionId) return;
+      if (msg.data.status === 'failed') failReplyHint('这次她没接上话' + (msg.data.detail ? '（' + msg.data.detail + '）' : ''));
+      else if (msg.data.status === 'dropped') failReplyHint('等太久了，这条她没接上');
+      else hideReplyHint();
       break;
     case 'cinema_pregen_progress':
       updatePregenBar(msg.data);
@@ -740,7 +811,7 @@ connectCommonWS(function (msg) {
 });
 
 function showImpression(mem) {
-  $('impTitle').textContent = 'AI 写下了这场的观后感';
+  $('impTitle').textContent = '寒骸写下了这场的观后感';
   $('impBody').textContent = String(mem.content || '');
   $('impressionCard').style.display = '';
   if (mem.evidence_summary) $('impTitle').textContent = '观后感 · ' + mem.evidence_summary;
