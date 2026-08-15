@@ -105,12 +105,12 @@ def patch_auth_middleware(target_root: Path) -> None:
 
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
-        print("usage: python install.py <path-to-aion-chat>")
+        print("usage: python install.py <path-to-host-project>")
         return 2
 
     target_root = Path(argv[1]).expanduser().resolve()
     if not (target_root / "main.py").is_file():
-        print(f"target does not look like aion-chat: {target_root}")
+        print(f"target does not look like a FastAPI host project: {target_root}")
         return 2
 
     for rel in PAYLOAD_FILES:
@@ -120,7 +120,7 @@ def main(argv: list[str]) -> int:
     patch_auth_middleware(target_root)
 
     print("")
-    print("done. Confirm main.py imports routes.cinema and includes cinema_routes.router.")
+    print("done. Confirm the host app imports routes.cinema and includes cinema_routes.router.")
     print("No data/, settings.json, API keys, databases, movies, or subtitles were copied.")
     return 0
 

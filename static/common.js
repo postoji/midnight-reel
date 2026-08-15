@@ -11,11 +11,40 @@ function escHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
+function getCinemaApiBase() {
+  try {
+    var qs = new URLSearchParams(location.search);
+    var queryBase = qs.get('api_base') || qs.get('api') || '';
+    var stored = localStorage.getItem('rose-cinema.apiBase') || '';
+    return String(window.ROSE_CINEMA_API_BASE || queryBase || stored || '').trim().replace(/\/+$/, '');
+  } catch (e) {
+    return String(window.ROSE_CINEMA_API_BASE || '').trim().replace(/\/+$/, '');
+  }
+}
+
+function setCinemaApiBase(base) {
+  var value = String(base == null ? '' : base).trim().replace(/\/+$/, '');
+  if (value) localStorage.setItem('rose-cinema.apiBase', value);
+  else localStorage.removeItem('rose-cinema.apiBase');
+  window.ROSE_CINEMA_API_BASE = value;
+  return value;
+}
+
+function resolveCinemaUrl(url) {
+  var text = String(url || '');
+  if (/^https?:\/\//i.test(text) || /^wss?:\/\//i.test(text) || text.startsWith('blob:')) return text;
+  var base = getCinemaApiBase();
+  if (!base) return text;
+  if (text.startsWith('/')) return base + text;
+  return base + '/' + text;
+}
+
 async function api(method, url, body, opts) {
   opts = opts || {};
   var controller = new AbortController();
   var timer = setTimeout(function () { controller.abort(); }, opts.timeoutMs || 30000);
   try {
+    url = resolveCinemaUrl(url);
     var res = await fetch(url, {
       method: method,
       headers: body == null ? {} : { 'Content-Type': 'application/json' },
@@ -46,8 +75,16 @@ function showToast(text) {
 }
 
 function connectCommonWS(onMessage) {
-  var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  var ws = new WebSocket(proto + '//' + location.host + '/ws');
+  var base = getCinemaApiBase();
+  var wsBase = String(window.ROSE_CINEMA_WS_BASE || '').trim().replace(/\/+$/, '');
+  if (!wsBase && base) {
+    if (base.startsWith('https://')) wsBase = 'wss://' + base.slice(8);
+    else if (base.startsWith('http://')) wsBase = 'ws://' + base.slice(7);
+  }
+  if (!wsBase) {
+    wsBase = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host;
+  }
+  var ws = new WebSocket(wsBase.replace(/\/+$/, '') + '/ws');
   ws.onmessage = function (ev) {
     try { onMessage(JSON.parse(ev.data)); } catch (e) {}
   };

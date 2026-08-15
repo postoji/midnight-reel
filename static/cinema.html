@@ -4,6 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>一起看电影</title>
+<script>
+(function () {
+  try {
+    var qs = new URLSearchParams(location.search);
+    var apiBase = qs.get('api_base') || qs.get('api') || localStorage.getItem('rose-cinema.apiBase') || '';
+    var wsBase = qs.get('ws_base') || localStorage.getItem('rose-cinema.wsBase') || '';
+    if (apiBase) window.ROSE_CINEMA_API_BASE = apiBase;
+    if (wsBase) window.ROSE_CINEMA_WS_BASE = wsBase;
+  } catch (e) {}
+})();
+</script>
 <link rel="stylesheet" href="/static/common.css">
 <style>
 .library-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -269,6 +280,14 @@
         </div>
         <div class="online-note">视频仍由 Bilibili 官方播放器播放；私有玫瑰只负责本地陪看弹幕、回应和观后感。</div>
       </div>
+      <div class="online-box">
+        <div class="online-title">接入后端</div>
+        <div class="online-form">
+          <input type="url" id="apiBaseInput" placeholder="留空=同源；也可填 https://cinema.example.com">
+          <button type="button" onclick="saveApiBase()">保存</button>
+        </div>
+        <div class="online-note">前端和后端分离时在这里填后端地址。保存后会记住，留空则回到同源。</div>
+      </div>
       <div class="lib-actions">
         <button type="button" onclick="scanLibrary(false)">扫描片库</button>
         <button type="button" onclick="scanLibrary(true)">重新探测</button>
@@ -364,6 +383,19 @@ var screenLookTimer = 0;
 var screenLookBusy = false;
 
 /* $ / api / escHtml / showToast / connectCommonWS 都来自 common.js */
+
+function syncApiBaseInput() {
+  var input = $('apiBaseInput');
+  if (!input) return;
+  input.value = getCinemaApiBase();
+}
+
+function saveApiBase() {
+  var input = $('apiBaseInput');
+  var value = setCinemaApiBase(input ? input.value : '');
+  showToast(value ? '后端地址已保存' : '已切回同源');
+  setTimeout(function () { location.reload(); }, 250);
+}
 
 /* ── 片库 ── */
 async function loadLibrary() {
@@ -1329,6 +1361,7 @@ function dismissImpression() {
 }
 
 loadLibrary();
+syncApiBaseInput();
 </script>
 </body>
 </html>

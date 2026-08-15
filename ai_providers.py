@@ -20,13 +20,17 @@ def _attachment_path(url: str) -> Path | None:
     text = str(url or "")
     if text.startswith("/uploads/"):
         rel = text[len("/uploads/"):].replace("\\", "/")
-        path = (UPLOADS_DIR / rel).resolve()
+        path = UPLOADS_DIR / rel
         try:
-            path.relative_to(UPLOADS_DIR.resolve())
+            path.resolve().relative_to(UPLOADS_DIR.resolve())
         except Exception:
             return None
         return path
     return None
+
+
+def _resolve_attachment_path(url: str) -> Path | None:
+    return _attachment_path(url)
 
 
 def build_multimodal_messages(history: list, *, include_audio: bool = False):

@@ -1,9 +1,9 @@
 {
   "name": "rose-cinema",
   "display_name": "一起看电影",
-  "version": "0.2.0",
-  "kind": "aion-chat-plugin",
-  "description": "私有玫瑰的一起看电影模块：本地片库、B 站官方页陪看、悬浮弹幕、弹幕发送浮窗、视觉主动弹幕和观后感记忆。",
+  "version": "0.2.2",
+  "kind": "cinema-module",
+  "description": "私有玫瑰的一起看电影模块：本地片库、B 站官方页陪看、悬浮弹幕、发送浮窗、视觉陪看和观后感记忆。",
   "entry": {
     "router_module": "routes.cinema",
     "router_variable": "router",
@@ -27,20 +27,6 @@
     ],
     "tests": [
       "tests/test_cinema*.py"
-    ]
-  },
-  "host_requirements": {
-    "project": "aion-chat",
-    "imports": [
-      "config",
-      "database",
-      "ai_providers",
-      "ws"
-    ],
-    "settings_keys": [
-      "cinema_root",
-      "cinema_model_key",
-      "cinema_text_model_key"
     ]
   },
   "privacy": {
