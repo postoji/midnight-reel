@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
+if not (BASE / "static" / "cinema.html").is_file():
+    BASE = BASE.parent
 HTML = (BASE / "static" / "cinema.html").read_text(encoding="utf-8")
 JS = (BASE / "static" / "cinema_danmaku.js").read_text(encoding="utf-8")
 
@@ -126,6 +128,111 @@ class TestWebSocket(unittest.TestCase):
         for name in ("$", "api", "escHtml", "showToast"):
             self.assertNotRegex(HTML_CODE, r"function\s+" + re.escape(name) + r"\s*\(",
                                 f"重复定义了 common.js 的 {name}")
+
+
+class TestBilibiliCompanionMode(unittest.TestCase):
+    def test_bilibili_uses_official_iframe(self):
+        self.assertIn("biliPlayer", HTML)
+        self.assertIn("/api/cinema/online/bilibili", HTML_CODE)
+
+    def test_bilibili_does_not_route_through_local_stream(self):
+        m = re.search(r"function openBilibiliPlayer\s*\([^)]*\)\s*\{[\s\S]{0,2200}?\n\}", HTML_CODE)
+        self.assertIsNotNone(m, "找不到 openBilibiliPlayer")
+        body = m.group(0)
+        self.assertIn("frame.src = info.embed_url", body)
+        self.assertNotIn("/api/cinema/stream", body)
+
+    def test_bilibili_keeps_local_danmaku_session(self):
+        self.assertIn("source: 'bilibili'", HTML_CODE)
+        self.assertIn("makeOnlineClock", HTML_CODE)
+        self.assertIn("startSession(info.video_id)", HTML_CODE)
+
+    def test_bilibili_has_local_clock_controls(self):
+        self.assertIn("onlineClockbar", HTML)
+        self.assertIn("onlineClockText", HTML)
+        self.assertIn("onlineClockToggle", HTML)
+        self.assertIn("onlineClockInput", HTML)
+        self.assertIn("overlayBtn", HTML)
+        self.assertIn("overlayStopBtn", HTML)
+        self.assertIn("toggleOnlineClock", HTML_CODE)
+        self.assertIn("applyOnlineClock", HTML_CODE)
+        self.assertIn("resetOnlineClock", HTML_CODE)
+        self.assertIn("parseClockInput", HTML_CODE)
+
+    def test_bilibili_has_desktop_overlay_entry(self):
+        self.assertIn("悬浮弹幕", HTML)
+        self.assertIn("startOverlay", HTML_CODE)
+        self.assertIn("stopOverlay", HTML_CODE)
+        self.assertIn("/api/cinema/overlay/start", HTML_CODE)
+        self.assertIn("/api/cinema/overlay/stop", HTML_CODE)
+        m = re.search(r"async function startOverlay\s*\([^)]*\)\s*\{[\s\S]{0,1200}?\n\}", HTML_CODE)
+        self.assertIsNotNone(m, "找不到 startOverlay")
+        body = m.group(0)
+        self.assertIn("video_id: currentVideo.video_id", body)
+        self.assertIn("session_id: sessionId", body)
+        self.assertIn("t_sec: getCurrentTime()", body)
+        self.assertIn("height: 110", body)
+        self.assertNotIn("height: 220", body)
+
+    def test_desktop_overlay_has_page_side_stop_button(self):
+        self.assertIn("关悬浮窗", HTML)
+        m = re.search(r"async function stopOverlay\s*\([^)]*\)\s*\{[\s\S]{0,500}?\n\}", HTML_CODE)
+        self.assertIsNotNone(m, "找不到 stopOverlay")
+        self.assertIn("/api/cinema/overlay/stop", m.group(0))
+
+    def test_bilibili_hint_mentions_local_companion_time(self):
+        m = re.search(r"function openBilibiliPlayer\s*\([^)]*\)\s*\{[\s\S]{0,2600}?\n\}", HTML_CODE)
+        self.assertIsNotNone(m, "找不到 openBilibiliPlayer")
+        body = m.group(0)
+        self.assertIn("本地陪看时间", body)
+        self.assertIn("showOnlineClockBar(true)", body)
+
+    def test_bilibili_screen_look_crops_only_player_rect(self):
+        self.assertIn("screenLookBtn", HTML)
+        self.assertIn("getDisplayMedia", HTML_CODE)
+        self.assertIn("/screen-look", HTML_CODE)
+        m = re.search(r"async function captureScreenLookFrame\s*\([^)]*\)\s*\{[\s\S]{0,2200}?\n\}", HTML_CODE)
+        self.assertIsNotNone(m, "找不到 captureScreenLookFrame")
+        body = m.group(0)
+        self.assertIn("$('biliPlayer').getBoundingClientRect()", body)
+        self.assertIn("ctx.drawImage(screenLookVideo", body)
+        self.assertNotIn("chatPanel", body)
+        self.assertNotIn("chatScroll", body)
+
+    def test_screen_look_requires_user_permission(self):
+        m = re.search(r"async function toggleScreenLook\s*\([^)]*\)\s*\{[\s\S]{0,2200}?\n\}", HTML_CODE)
+        self.assertIsNotNone(m, "找不到 toggleScreenLook")
+        body = m.group(0)
+        self.assertIn("navigator.mediaDevices.getDisplayMedia", body)
+        self.assertIn("请选择", body)
+        self.assertIn("当前标签页", body)
+
+    def test_bangumi_opens_official_companion_mode(self):
+        self.assertIn("officialCompanion", HTML)
+        self.assertIn("openBilibiliOfficialCompanion", HTML_CODE)
+        m = re.search(r"async function openBilibiliFromInput\s*\([^)]*\)\s*\{[\s\S]{0,900}?\n\}", HTML_CODE)
+        self.assertIsNotNone(m, "找不到 openBilibiliFromInput")
+        body = m.group(0)
+        self.assertIn("res.ep_id || res.season_id", body)
+        self.assertIn("openBilibiliOfficialCompanion(res)", body)
+
+    def test_official_watch_button_starts_overlay_before_jump(self):
+        self.assertIn("打开 B 站并悬浮弹幕", HTML)
+        m = re.search(r"function openOfficialWatchPage\s*\([^)]*\)\s*\{[\s\S]{0,700}?\n\}", HTML_CODE)
+        self.assertIsNotNone(m, "找不到 openOfficialWatchPage")
+        body = m.group(0)
+        self.assertIn("startOverlay({ quiet: true })", body)
+        self.assertIn("window.open(currentVideo.watch_url", body)
+
+    def test_official_screen_look_uses_shared_page_not_private_chat(self):
+        m = re.search(r"async function captureScreenLookFrame\s*\([^)]*\)\s*\{[\s\S]{0,2600}?\n\}", HTML_CODE)
+        self.assertIsNotNone(m, "找不到 captureScreenLookFrame")
+        body = m.group(0)
+        self.assertIn("official_page", body)
+        self.assertIn("player_crop", body)
+        self.assertIn("capture_mode: mode", body)
+        self.assertNotIn("chatPanel", body)
+        self.assertNotIn("chatScroll", body)
 
 
 class TestDanmakuEngine(unittest.TestCase):
@@ -330,7 +437,10 @@ class TestAssetRegistration(unittest.TestCase):
         self.assertFalse((BASE / "static" / "vendor" / "cinema_danmaku.js").exists())
 
     def test_cinema_route_in_document_routes(self):
-        src = (BASE / "asset_manifest.py").read_text(encoding="utf-8")
+        manifest = BASE / "asset_manifest.py"
+        if not manifest.is_file():
+            self.skipTest("plugin package does not include host asset_manifest.py")
+        src = manifest.read_text(encoding="utf-8")
         self.assertRegex(src, r"['\"]/cinema['\"]\s*:\s*['\"]cinema\.html['\"]")
 
     def test_html_references_danmaku_js(self):
@@ -339,7 +449,10 @@ class TestAssetRegistration(unittest.TestCase):
 
 class TestHomeEntry(unittest.TestCase):
     def test_cinema_app_registered_once(self):
-        home = (BASE / "static" / "home.html").read_text(encoding="utf-8")
+        home_path = BASE / "static" / "home.html"
+        if not home_path.is_file():
+            self.skipTest("plugin package does not include host static/home.html")
+        home = home_path.read_text(encoding="utf-8")
         hits = re.findall(r"id:\s*'cinema'", home)
         self.assertEqual(len(hits), 1, "桌面入口重复或缺失")
         self.assertRegex(home, r"id:\s*'cinema'[^}]*url:\s*'/cinema'")

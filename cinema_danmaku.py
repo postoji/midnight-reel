@@ -776,6 +776,16 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
         memories = await _surfacing_memories(memory_query)
         private_context = await _cinema_private_context()
         plot_context = await _session_plot_context(session_id, now_sec)
+        tail = ""
+        if str(video.get("rel_path") or "").startswith("online:bilibili:"):
+            tail = (
+                "\n这是 Bilibili 官方播放器里的在线陪看。你不能读取官方播放器画面、字幕或声音，"
+                "所以不要假装看见了具体画面，也不要编剧情。\n"
+                "先回应她刚才这句话，可以围绕她的情绪、吐槽、反应和你们一起看的氛围接一句。\n"
+                "只输出 JSON 数组，不要任何解释文字：\n"
+                '[{"t": 0, "text": "……"}]\n'
+                "t 填 0 就行。"
+            )
 
         ai_name, ai_persona = _persona()
         messages = build_reply_messages(
@@ -784,7 +794,7 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
             now_sec=now_sec,
             user_text=("\n".join(merged) if len(merged) > 1 else user_text),
             nearby_cues=nearby, recent_danmaku=recent, memories=memories,
-            private_context=private_context, plot_context=plot_context,
+            private_context=private_context, plot_context=plot_context, tail=tail,
         )
         # 自己收 stream_ai：simple_ai_call 签名里没有 max_tokens，透不进去
         from ai_providers import CLI_STATUS_PREFIX, stream_ai
@@ -1292,6 +1302,90 @@ async def maybe_generate_scene_comment(video_id: str, session_id: str, now_sec: 
         raise
     except Exception as e:
         log.warning("cinema scene comment failed: %s: %s", type(e).__name__, e)
+        return []
+    finally:
+        _scene_inflight.pop(key, None)
+
+
+async def maybe_generate_screen_comment(video_id: str, session_id: str, now_sec: float,
+                                        *, frame_url: str, capture_mode: str = "player_crop",
+                                        model_key: str = "") -> list[dict]:
+    """Bilibili 在线陪看：用户授权后，前端只裁播放器画面传进来；这里只基于这张图轻声发一条有感弹幕。"""
+    video_id = str(video_id or "")
+    session_id = str(session_id or "")
+    now_sec = max(0.0, float(now_sec or 0))
+    frame_url = str(frame_url or "").strip()
+    if not video_id or not session_id or not frame_url:
+        return []
+
+    now_ts = time.time()
+    key = f"{video_id}:{session_id}:screen"
+    inflight_at = _scene_inflight.get(key)
+    if inflight_at and now_ts - inflight_at < SCENE_INFLIGHT_TTL_SEC:
+        return []
+    if _scene_last_look.get(key, 0.0) and now_ts - _scene_last_look[key] < SCENE_LOOK_INTERVAL_SEC:
+        return []
+    _scene_inflight[key] = now_ts
+    try:
+        video = await get_video(video_id)
+        if not video:
+            return []
+        if not str(video.get("rel_path") or "").startswith("online:bilibili:"):
+            return []
+        model_key = model_key or get_cinema_model_key()
+        if not model_has_vision(model_key):
+            raise CinemaError(f"当前模型 {model_key or '未选择'} 不支持看图，不能看屏幕陪你吐槽")
+
+        recent = await list_danmaku(video_id, max(0.0, now_sec - 60), now_sec + 5)
+        recent = _session_visible_danmaku(recent, session_id)[-6:]
+        if _scene_recently_blocked(session_id, recent, now_ts):
+            return []
+        _scene_last_look[key] = time.time()
+
+        private_context = await _cinema_private_context(limit=4)
+        plot_context = await _session_plot_context(session_id, now_sec)
+        ai_name, ai_persona = _persona()
+        messages = build_scene_comment_messages(
+            ai_name=ai_name, ai_persona=ai_persona,
+            video_title=video.get("display_name") or "Bilibili 在线视频",
+            now_sec=now_sec, nearby_cues=[], recent_danmaku=recent,
+            frame_urls=[frame_url], reasons=["screen_share_crop"],
+            private_context=private_context, plot_context=plot_context,
+        )
+        messages[0]["content"] += (
+            "\n这是用户主动授权分享并自动裁剪出来的 Bilibili 播放器画面，不是完整屏幕。"
+            "你看不到声音、官方字幕、弹幕区或聊天区，也不要提截图、授权、裁剪这些技术细节。"
+            "只根据画面里真的看得出的表情、动作、构图和氛围，像坐在她旁边一样轻声发一条有感弹幕；"
+            "看不清就保持沉默，不要编台词、人物姓名或剧情因果。\n"
+        )
+
+        from ai_providers import CLI_STATUS_PREFIX, stream_ai
+        raw = ""
+        async for chunk in stream_ai(messages, model_key, temperature=0.7,
+                                     max_tokens=SCENE_COMMENT_MAX_TOKENS):
+            if chunk.startswith(CLI_STATUS_PREFIX):
+                continue
+            raw += chunk
+        parsed = parse_scene_comment_json(raw)
+        if not parsed.get("should_comment"):
+            return []
+
+        row = {
+            "id": uuid.uuid4().hex,
+            "video_id": video_id,
+            "t_sec": now_sec + 0.8,
+            "kind": "scene",
+            "text": parsed["comment"],
+            "session_id": session_id,
+        }
+        await insert_danmaku([row])
+        _scene_history.setdefault(session_id, []).append(time.time())
+        await _broadcast_danmaku(video_id, [row], session_id)
+        return [row]
+    except CinemaError:
+        raise
+    except Exception as e:
+        log.warning("cinema screen comment failed: %s: %s", type(e).__name__, e)
         return []
     finally:
         _scene_inflight.pop(key, None)

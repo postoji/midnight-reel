@@ -49,6 +49,7 @@ class ReplyMergeTestCase(unittest.IsolatedAsyncioTestCase):
             (dm, "get_cinema_model_key", lambda: "假模型"),
             (dm, "_surfacing_memories", mock.AsyncMock(return_value="")),
             (dm, "_cinema_private_context", mock.AsyncMock(return_value="[私聊上下文]\n帕斯：刚才还在主私聊里撒娇")),
+            (dm, "list_session_notes", mock.AsyncMock(return_value=[])),
         ):
             p = mock.patch.object(target, attr, value)
             p.start()
@@ -211,6 +212,23 @@ class TestReplyIsSingle(ReplyMergeTestCase):
         )[-1]["content"]
         self.assertIn("你：她这个停顿很难过", msg)
         self.assertIn("她：我也觉得", msg)
+
+
+class TestBilibiliOnlineReplyPrompt(ReplyMergeTestCase):
+    async def test_bilibili_prompt_does_not_claim_visual_access(self):
+        dm.get_video.return_value = {
+            "video_id": VID,
+            "display_name": "Bilibili online",
+            "subtitle_offset_sec": 0,
+            "rel_path": "online:bilibili:BV1xx411c7mD:p1",
+        }
+        await self._send("这里好好笑")
+        prompt = self.prompts[0][-1]["content"]
+        self.assertIn("Bilibili 官方播放器", prompt)
+        self.assertIn("不能读取", prompt)
+        self.assertIn("画面", prompt)
+        self.assertIn("不要假装", prompt)
+        self.assertIn("不要编剧情", prompt)
 
 
 class TestAntiSpamGates(ReplyMergeTestCase):

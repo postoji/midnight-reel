@@ -1,0 +1,34 @@
+{
+  "name": "rose-cinema",
+  "version": "0.2.0",
+  "description": "私有玫瑰的一起看电影插件，包含本地片库、B 站官方页陪看、悬浮弹幕和视觉陪看能力。",
+  "author": {
+    "name": "postoji",
+    "url": "https://github.com/postoji"
+  },
+  "repository": "https://github.com/postoji/rose-cinema",
+  "license": "MIT",
+  "keywords": [
+    "private-rose",
+    "cinema",
+    "danmaku",
+    "bilibili"
+  ],
+  "interface": {
+    "displayName": "一起看电影",
+    "shortDescription": "私有玫瑰影院与 B 站官方页陪看。",
+    "longDescription": "为 aion-chat 提供一起看电影能力：本地片库、铺底弹幕、AI 回复、B 站官方页陪看、桌面悬浮弹幕与发送浮窗、屏幕授权视觉陪看和观后感记忆。",
+    "developerName": "postoji",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "把一起看电影安装到私有玫瑰",
+      "检查影院插件有没有泄露密钥",
+      "说明 B 站官方页陪看怎么用"
+    ],
+    "brandColor": "#FF80AB"
+  }
+}

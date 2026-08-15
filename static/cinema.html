@@ -32,6 +32,24 @@
   background: var(--surface2); border: 1px solid var(--border); color: var(--text); cursor: pointer;
 }
 .lib-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.online-box {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px; margin-bottom: 12px;
+}
+.online-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 8px; }
+.online-form { display: flex; gap: 8px; align-items: center; }
+.online-form input {
+  flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface2); color: var(--text);
+}
+.online-form input.page {
+  flex: 0 0 72px; text-align: center;
+}
+.online-form button {
+  padding: 10px 14px; border-radius: 10px; border: 1px solid var(--accent);
+  background: var(--accent); color: #fff; cursor: pointer;
+}
+.online-note { margin-top: 7px; font-size: 12px; color: var(--text3); line-height: 1.6; }
 
 .movie-list { display: flex; flex-direction: column; gap: 12px; }
 .movie-card {
@@ -81,6 +99,10 @@
   width: 100%; height: 100%; max-height: 100%; background: #000; object-fit: contain;
   -webkit-touch-callout: none; user-select: none;
 }
+.stage iframe {
+  width: 100%; height: 100%; border: 0; background: #000;
+}
+.stage .hidden-player { display: none; }
 /* 弹幕层贴视频实际渲染区，由 JS 按 getBoundingClientRect 定位 */
 .dm-layer { position: absolute; overflow: hidden; pointer-events: none; }
 .dm {
@@ -183,6 +205,39 @@
 /* 伪全屏：不用 requestFullscreen，壳 APP 不一定实现了 onShowCustomView */
 .player-view.fs { position: fixed; inset: 0; z-index: 9999; }
 .player-hint { padding: 6px 12px; font-size: 12px; color: rgba(255,255,255,0.6); background: rgba(0,0,0,0.6); }
+.online-clockbar {
+  display: none; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; background: rgba(16,18,22,0.95);
+  border-top: 1px solid rgba(255,255,255,0.08); color: rgba(255,255,255,0.82);
+  font-size: 12px;
+}
+.online-clockbar.on { display: flex; }
+.online-clockbar .clock { font-weight: 700; color: #fff; min-width: 58px; }
+.online-clockbar button {
+  padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.1); color: #fff; cursor: pointer;
+}
+.online-clockbar button.watch-on {
+  border-color: rgba(167,243,208,0.45); background: rgba(47,155,124,0.26);
+}
+.screen-look-status { color: rgba(167,243,208,0.9); }
+.online-clockbar input {
+  width: 72px; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.1); color: #fff;
+}
+.official-companion {
+  display: none; position: absolute; inset: 0; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 35%, rgba(47,155,124,0.18), rgba(0,0,0,0.86));
+  color: #fff; text-align: center; padding: 24px;
+}
+.official-companion.on { display: flex; }
+.official-companion .box { max-width: 560px; }
+.official-companion .title { font-size: 20px; font-weight: 800; margin-bottom: 10px; }
+.official-companion .text { color: rgba(255,255,255,0.78); line-height: 1.7; font-size: 14px; }
+.official-companion button {
+  margin-top: 16px; padding: 10px 16px; border: 0; border-radius: 10px;
+  background: #2f9b7c; color: #fff; font-weight: 700; cursor: pointer;
+}
 </style>
 </head>
 <body>
@@ -205,6 +260,15 @@
         <div class="imp-foot">已存进记忆库 · <a href="/memory">去看看</a></div>
       </div>
       <div class="lib-status" id="libStatus">正在读取片库…</div>
+      <div class="online-box">
+        <div class="online-title">Bilibili 在线陪看</div>
+        <div class="online-form">
+          <input type="text" id="biliUrl" placeholder="粘贴 BV 号或 B 站视频链接" autocomplete="off">
+          <input type="number" id="biliPage" class="page" min="1" value="1" aria-label="分 P">
+          <button type="button" onclick="openBilibiliFromInput()">陪看</button>
+        </div>
+        <div class="online-note">视频仍由 Bilibili 官方播放器播放；私有玫瑰只负责本地陪看弹幕、回应和观后感。</div>
+      </div>
       <div class="lib-actions">
         <button type="button" onclick="scanLibrary(false)">扫描片库</button>
         <button type="button" onclick="scanLibrary(true)">重新探测</button>
@@ -228,7 +292,28 @@
       <div class="stage-wrap">
         <div class="stage" id="stage">
           <video id="player" playsinline webkit-playsinline preload="metadata" controls></video>
+          <iframe id="biliPlayer" class="hidden-player" allowfullscreen
+                  allow="autoplay; fullscreen; picture-in-picture"></iframe>
+          <div class="official-companion" id="officialCompanion">
+            <div class="box">
+              <div class="title">官方页面陪看</div>
+              <div class="text">这类影视内容在外链播放器里可能只有试看。去 B 站官方页面看全片，私有玫瑰保留计时、弹幕和寒骸陪看。</div>
+              <button type="button" onclick="openOfficialWatchPage()">打开 B 站并悬浮弹幕</button>
+            </div>
+          </div>
           <div class="dm-layer" id="dmLayer"></div>
+        </div>
+        <div class="online-clockbar" id="onlineClockbar">
+          <span>本地陪看</span>
+          <span class="clock" id="onlineClockText">00:00</span>
+          <button type="button" id="onlineClockToggle" onclick="toggleOnlineClock()">暂停</button>
+          <input type="text" id="onlineClockInput" placeholder="12:34" inputmode="numeric">
+          <button type="button" onclick="applyOnlineClock()">校准</button>
+          <button type="button" onclick="resetOnlineClock()">重置</button>
+          <button type="button" id="screenLookBtn" onclick="toggleScreenLook()">让寒骸看视频</button>
+          <button type="button" id="overlayBtn" onclick="startOverlay()">悬浮弹幕</button>
+          <button type="button" id="overlayStopBtn" onclick="stopOverlay()">关悬浮窗</button>
+          <span class="screen-look-status" id="screenLookStatus"></span>
         </div>
         <div class="send-bar">
           <input type="text" id="dmInput" maxlength="60" enterkeyhint="send"
@@ -270,6 +355,13 @@ var chatRows = [];        // 侧栏已渲染的 {id, t_sec}，按 t_sec 升序�
 var chatSeen = Object.create(null);
 var chatPending = [];     // 拉回来但播放头还没走到的弹幕，按 t_sec 升序等着
 var chatQueued = Object.create(null);
+var onlineClock = null;
+var onlineClockTimer = 0;
+var screenLookStream = null;
+var screenLookVideo = null;
+var screenLookCanvas = null;
+var screenLookTimer = 0;
+var screenLookBusy = false;
 
 /* $ / api / escHtml / showToast / connectCommonWS 都来自 common.js */
 
@@ -407,6 +499,35 @@ async function clearPregen(vid) {
   }
 }
 
+function parseBilibiliTitle(raw) {
+  var text = String(raw || '').trim();
+  var m = text.match(/\b(BV[0-9A-Za-z]{10,})\b/i);
+  if (m) return m[1];
+  m = text.match(/(?:^|[^\w])av(\d+)\b/i);
+  if (m) return 'av' + m[1];
+  return 'Bilibili 在线视频';
+}
+
+async function openBilibiliFromInput() {
+  var raw = $('biliUrl').value.trim();
+  var page = Math.max(1, parseInt($('biliPage').value || '1', 10) || 1);
+  if (!raw) {
+    showToast('先粘贴 B 站链接或 BV 号');
+    return;
+  }
+  try {
+    var res = await api('POST', '/api/cinema/online/bilibili', {
+      url: raw,
+      page: page,
+      title: parseBilibiliTitle(raw)
+    });
+    if (res.ep_id || res.season_id) openBilibiliOfficialCompanion(res);
+    else openBilibiliPlayer(res);
+  } catch (e) {
+    showToast('❌ ' + (e.message || '打开失败'));
+  }
+}
+
 function updatePregenBar(d) {
   var wrap = $('pgwrap-' + d.video_id);
   var line = $('pg-' + d.video_id);
@@ -429,17 +550,281 @@ function updatePregenBar(d) {
 }
 
 /* ── 播放器 ── */
+function isOnlineVideo() {
+  return currentVideo && currentVideo.source === 'bilibili';
+}
+
+function isOfficialCompanion() {
+  return currentVideo && currentVideo.official_companion;
+}
+
+function getCurrentTime() {
+  if (onlineClock) return onlineClock.currentTime || 0;
+  return $('player').currentTime || 0;
+}
+
+function makeOnlineClock() {
+  var startedAt = Date.now();
+  var pausedAt = 0;
+  var pausedMs = 0;
+  var manualOffset = 0;
+  return {
+    get currentTime() {
+      var now = pausedAt || Date.now();
+      return Math.max(0, manualOffset + (now - startedAt - pausedMs) / 1000);
+    },
+    get paused() {
+      return !!pausedAt;
+    },
+    getBoundingClientRect: function () {
+      return $('biliPlayer').getBoundingClientRect();
+    },
+    pause: function () {
+      if (!pausedAt) pausedAt = Date.now();
+    },
+    resume: function () {
+      if (pausedAt) {
+        pausedMs += Date.now() - pausedAt;
+        pausedAt = 0;
+      }
+    },
+    reset: function () {
+      startedAt = Date.now();
+      pausedAt = 0;
+      pausedMs = 0;
+      manualOffset = 0;
+    },
+    set: function (sec) {
+      startedAt = Date.now();
+      pausedAt = 0;
+      pausedMs = 0;
+      manualOffset = Math.max(0, Number(sec) || 0);
+    }
+  };
+}
+
+function parseClockInput(raw) {
+  var text = String(raw || '').trim();
+  if (!text) return NaN;
+  if (/^\d+$/.test(text)) return Number(text);
+  var parts = text.split(':').map(function (x) { return Number(x); });
+  if (parts.some(function (x) { return !isFinite(x) || x < 0; })) return NaN;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return NaN;
+}
+
+function updateOnlineClockBar() {
+  var bar = $('onlineClockbar');
+  if (!bar || !onlineClock) return;
+  $('onlineClockText').textContent = fmtClock(onlineClock.currentTime);
+  $('onlineClockToggle').textContent = onlineClock.paused ? '继续' : '暂停';
+}
+
+function showOnlineClockBar(on) {
+  $('onlineClockbar').classList.toggle('on', !!on);
+  if (onlineClockTimer) { clearInterval(onlineClockTimer); onlineClockTimer = 0; }
+  if (on) {
+    updateOnlineClockBar();
+    onlineClockTimer = setInterval(updateOnlineClockBar, 1000);
+  }
+}
+
+function toggleOnlineClock() {
+  if (!onlineClock) return;
+  if (onlineClock.paused) onlineClock.resume(); else onlineClock.pause();
+  updateOnlineClockBar();
+}
+
+function applyOnlineClock() {
+  if (!onlineClock) return;
+  var sec = parseClockInput($('onlineClockInput').value);
+  if (!isFinite(sec)) {
+    showToast('时间格式用 12:34 或 1:02:03');
+    return;
+  }
+  onlineClock.set(sec);
+  fetchedWindows = Object.create(null);
+  chatRelease();
+  pullDanmaku(true);
+  updateOnlineClockBar();
+}
+
+function resetOnlineClock() {
+  if (!onlineClock) return;
+  onlineClock.reset();
+  fetchedWindows = Object.create(null);
+  chatRelease();
+  pullDanmaku(true);
+  updateOnlineClockBar();
+}
+
+function setScreenLookStatus(text, on) {
+  var status = $('screenLookStatus');
+  var btn = $('screenLookBtn');
+  if (status) status.textContent = text || '';
+  if (btn) {
+    btn.textContent = on ? '停止看视频' : (isOfficialCompanion() ? '让寒骸看B站页' : '让寒骸看视频');
+    btn.classList.toggle('watch-on', !!on);
+  }
+}
+
+async function startOverlay(options) {
+  options = options || {};
+  if (!currentVideo) {
+    if (!options.quiet) showToast('先打开一部片子');
+    return false;
+  }
+  if (!sessionId) {
+    if (!options.quiet) showToast('观影会话还没建好，等一秒再点');
+    return false;
+  }
+  try {
+    var res = await api('POST', '/api/cinema/overlay/start', {
+      video_id: currentVideo.video_id,
+      session_id: sessionId,
+      t_sec: getCurrentTime(),
+      width: Math.max(640, Math.round(window.screen && window.screen.width || window.innerWidth || 1280)),
+      height: 110
+    });
+    if (!options.quiet) showToast(res && res.ok ? '悬浮弹幕窗已打开，Esc 关闭；也可回这里点“关悬浮窗”' : '悬浮弹幕窗已请求打开');
+    return !!(res && res.ok);
+  } catch (e) {
+    if (!options.quiet) showToast('悬浮弹幕窗启动失败：' + (e.message || '未知错误'));
+    return false;
+  }
+}
+
+async function stopOverlay() {
+  try {
+    var res = await api('POST', '/api/cinema/overlay/stop');
+    showToast(res && res.stopped ? '已关闭悬浮弹幕窗' : '没有正在运行的悬浮弹幕窗');
+  } catch (e) {
+    showToast('关闭悬浮窗失败：' + (e.message || '未知错误'));
+  }
+}
+
+function stopScreenLook(silent) {
+  if (screenLookTimer) { clearInterval(screenLookTimer); screenLookTimer = 0; }
+  if (screenLookStream) {
+    var stream = screenLookStream;
+    screenLookStream = null;
+    stream.getTracks().forEach(function (track) { track.onended = null; track.stop(); });
+  }
+  screenLookVideo = null;
+  screenLookBusy = false;
+  setScreenLookStatus('', false);
+  if (!silent) showToast('寒骸不看视频了');
+}
+
+async function toggleScreenLook() {
+  if (screenLookStream) {
+    stopScreenLook(false);
+    return;
+  }
+  if (!isOnlineVideo()) {
+    showToast('这个按钮只给 B 站在线陪看用');
+    return;
+  }
+  if (!sessionId) {
+    showToast('观影会话还没建好，等一秒再点');
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    showToast('这个浏览器不支持屏幕授权，建议用电脑 Chrome / Edge');
+    return;
+  }
+  try {
+    showToast(isOfficialCompanion() ? '请选择正在播放的 B 站官方页面' : '请选择当前标签页，寒骸只会看视频框');
+    screenLookStream = await navigator.mediaDevices.getDisplayMedia({
+      video: { displaySurface: 'browser' },
+      audio: false
+    });
+    screenLookVideo = document.createElement('video');
+    screenLookVideo.muted = true;
+    screenLookVideo.playsInline = true;
+    screenLookVideo.srcObject = screenLookStream;
+    screenLookStream.getVideoTracks().forEach(function (track) {
+      track.onended = function () { stopScreenLook(true); };
+    });
+    await screenLookVideo.play();
+    setScreenLookStatus(isOfficialCompanion() ? '寒骸正在看B站页' : '寒骸正在看视频框', true);
+    await captureScreenLookFrame();
+    screenLookTimer = setInterval(captureScreenLookFrame, 15000);
+  } catch (e) {
+    stopScreenLook(true);
+    showToast('没有开启屏幕陪看');
+  }
+}
+
+function clamp(n, min, max) {
+  return Math.max(min, Math.min(max, n));
+}
+
+async function captureScreenLookFrame() {
+  if (screenLookBusy || !screenLookVideo || !screenLookStream || !currentVideo || !sessionId) return;
+  var vw = screenLookVideo.videoWidth || 0;
+  var vh = screenLookVideo.videoHeight || 0;
+  if (!vw || !vh) return;
+
+  screenLookBusy = true;
+  try {
+    var sx = 0, sy = 0, sw = vw, sh = vh;
+    var mode = isOfficialCompanion() ? 'official_page' : 'player_crop';
+    if (!isOfficialCompanion()) {
+      var rect = $('biliPlayer').getBoundingClientRect();
+      if (rect.width < 80 || rect.height < 80) return;
+      var scaleX = vw / Math.max(1, window.innerWidth);
+      var scaleY = vh / Math.max(1, window.innerHeight);
+      sx = clamp(Math.round(rect.left * scaleX), 0, vw - 1);
+      sy = clamp(Math.round(rect.top * scaleY), 0, vh - 1);
+      sw = clamp(Math.round(rect.width * scaleX), 1, vw - sx);
+      sh = clamp(Math.round(rect.height * scaleY), 1, vh - sy);
+    }
+    var maxW = 720;
+    var dw = Math.min(maxW, sw);
+    var dh = Math.max(1, Math.round(sh * (dw / sw)));
+    if (!screenLookCanvas) screenLookCanvas = document.createElement('canvas');
+    screenLookCanvas.width = dw;
+    screenLookCanvas.height = dh;
+    var ctx = screenLookCanvas.getContext('2d');
+    ctx.drawImage(screenLookVideo, sx, sy, sw, sh, 0, 0, dw, dh);
+    var imageData = screenLookCanvas.toDataURL('image/jpeg', 0.72);
+    await api('POST', '/api/cinema/sessions/' + encodeURIComponent(sessionId) + '/screen-look', {
+      video_id: currentVideo.video_id,
+      t_sec: getCurrentTime(),
+      image_data: imageData,
+      capture_mode: mode
+    }, { timeoutMs: 90000 });
+  } catch (e) {
+    if (String(e && e.message || '').indexOf('不支持看图') >= 0) {
+      showToast(e.message);
+      stopScreenLook(true);
+    }
+  } finally {
+    screenLookBusy = false;
+  }
+}
+
 function openPlayer(vid) {
   var v = videos.filter(function (x) { return x.video_id === vid; })[0];
   if (!v) return;
+  stopScreenLook(true);
   currentVideo = v;
+  onlineClock = null;
   sessionId = '';
   fetchedWindows = Object.create(null);
 
   var player = $('player');
+  var frame = $('biliPlayer');
+  frame.classList.add('hidden-player');
+  frame.removeAttribute('src');
+  $('officialCompanion').classList.remove('on');
+  player.classList.remove('hidden-player');
   player.src = '/api/cinema/stream/' + vid;
   $('playerName').textContent = v.display_name || v.rel_path;
   $('playerHint').textContent = '';
+  showOnlineClockBar(false);
   $('libraryView').style.display = 'none';
   $('playerView').classList.add('on');
 
@@ -448,6 +833,7 @@ function openPlayer(vid) {
   if (p && p.catch) p.catch(function () { /* 浏览器拦了就等用户点播放键 */ });
 
   if (!danmaku) danmaku = new CinemaDanmaku(player, $('dmLayer'));
+  else danmaku.video = player;
   danmaku.reset();
   danmaku.start();
   chatReset();
@@ -458,6 +844,109 @@ function openPlayer(vid) {
   player.onseeked = function () { fetchedWindows = Object.create(null); chatRelease(); pullDanmaku(true); };
 
   startSession(vid);
+}
+
+function openBilibiliPlayer(info) {
+  stopScreenLook(true);
+  var meta = info.info || {};
+  var page = (meta.pages || []).filter(function (p) { return Number(p.page) === Number(info.page); })[0] || {};
+  var title = (info.video && info.video.display_name) || meta.title || parseBilibiliTitle(info.bvid || info.aid || '');
+  currentVideo = {
+    video_id: info.video_id,
+    display_name: title,
+    source: 'bilibili',
+    embed_url: info.embed_url,
+    watch_url: info.watch_url
+  };
+  sessionId = '';
+  fetchedWindows = Object.create(null);
+
+  var player = $('player');
+  player.pause();
+  player.removeAttribute('src');
+  player.load();
+  player.classList.add('hidden-player');
+
+  var frame = $('biliPlayer');
+  $('officialCompanion').classList.remove('on');
+  frame.src = info.embed_url;
+  frame.classList.remove('hidden-player');
+
+  $('playerName').textContent = currentVideo.display_name;
+  var hint = ['Bilibili 官方播放器'];
+  if (meta.owner) hint.push('UP：' + meta.owner);
+  if (page.part) hint.push('P' + info.page + '：' + page.part);
+  hint.push('弹幕按本地陪看时间记录');
+  $('playerHint').textContent = hint.join(' · ');
+  $('libraryView').style.display = 'none';
+  $('playerView').classList.add('on');
+
+  onlineClock = makeOnlineClock();
+  if (!danmaku) danmaku = new CinemaDanmaku(onlineClock, $('dmLayer'));
+  else danmaku.video = onlineClock;
+  danmaku.reset();
+  danmaku.start();
+  chatReset();
+
+  startSession(info.video_id);
+  showOnlineClockBar(true);
+  setTimeout(function () { if (danmaku) danmaku.measure(); }, 320);
+}
+
+function openBilibiliOfficialCompanion(info) {
+  stopScreenLook(true);
+  var meta = info.info || {};
+  var page = (meta.pages || []).filter(function (p) { return Number(p.page) === Number(info.page); })[0] || {};
+  var title = (info.video && info.video.display_name) || meta.title || parseBilibiliTitle(info.watch_url || info.ep_id || '');
+  currentVideo = {
+    video_id: info.video_id,
+    display_name: title,
+    source: 'bilibili',
+    official_companion: true,
+    embed_url: info.embed_url,
+    watch_url: info.watch_url
+  };
+  sessionId = '';
+  fetchedWindows = Object.create(null);
+
+  var player = $('player');
+  player.pause();
+  player.removeAttribute('src');
+  player.load();
+  player.classList.add('hidden-player');
+
+  var frame = $('biliPlayer');
+  frame.removeAttribute('src');
+  frame.classList.add('hidden-player');
+  $('officialCompanion').classList.add('on');
+
+  $('playerName').textContent = currentVideo.display_name;
+  var hint = ['Bilibili 官方页面陪看'];
+  if (meta.owner) hint.push(meta.owner);
+  if (page.part) hint.push(page.part);
+  hint.push('去官方页看全片，这里保留弹幕和寒骸陪看');
+  $('playerHint').textContent = hint.join(' 路 ');
+  $('libraryView').style.display = 'none';
+  $('playerView').classList.add('on');
+
+  onlineClock = makeOnlineClock();
+  if (!danmaku) danmaku = new CinemaDanmaku(onlineClock, $('dmLayer'));
+  else danmaku.video = onlineClock;
+  danmaku.reset();
+  danmaku.start();
+  chatReset();
+
+  startSession(info.video_id);
+  showOnlineClockBar(true);
+  setTimeout(function () { if (danmaku) danmaku.measure(); }, 320);
+}
+
+function openOfficialWatchPage() {
+  if (!currentVideo || !currentVideo.watch_url) return;
+  startOverlay({ quiet: true }).then(function (ok) {
+    showToast(ok ? '已打开悬浮弹幕窗，正在跳到 B 站' : '已跳到 B 站；如果没看到弹幕，回到私有玫瑰点“悬浮弹幕”');
+  });
+  window.open(currentVideo.watch_url, '_blank', 'noopener');
 }
 
 async function startSession(vid) {
@@ -476,8 +965,12 @@ async function sendHeartbeat() {
   if (!sessionId) return;
   try {
     await api('PUT', '/api/cinema/sessions/' + sessionId + '/position',
-      { position_sec: $('player').currentTime || 0 });
+      { position_sec: getCurrentTime() });
   } catch (e) { /* 心跳失败不影响观影 */ }
+  if (isOnlineVideo()) {
+    chatRelease();
+    pullDanmaku(false);
+  }
 }
 
 /* cv2 对某些容器的帧数是估算值，用真实 duration 回填更准 */
@@ -499,7 +992,7 @@ function onTimeUpdate() {
 /* 按「当前时间 ±60 秒」预取，命中过的 30 秒窗口不再请求 */
 async function pullDanmaku(force) {
   if (!currentVideo) return;
-  var now = $('player').currentTime || 0;
+  var now = getCurrentTime();
   var from = Math.max(0, Math.floor((now - 20) / 30) * 30);
   var to = from + 120;
   var key = from + '-' + to;
@@ -600,7 +1093,7 @@ function chatEnqueue(list) {
 /* 放行所有 t_sec 已经到点的。往回拖时间轴不撤销已经放出去的：侧栏是「留一份」，不是镜像 */
 function chatRelease() {
   if (!chatPending.length) return;
-  var now = $('player').currentTime || 0;
+  var now = getCurrentTime();
   while (chatPending.length && (Number(chatPending[0].t_sec) || 0) <= now) {
     var d = chatPending.shift();
     delete chatQueued[String(d.id)];
@@ -661,8 +1154,13 @@ function failReplyHint(text) {
 
 /* 往前退 1 秒，让弹幕从右边重新飞进来，而不是正好卡在消失的边缘 */
 function seekTo(tSec) {
+  if (!isFinite(tSec)) return;
+  if (isOnlineVideo()) {
+    showToast('B 站官方播放器不能由这里跳进度');
+    return;
+  }
   var player = $('player');
-  if (!player || !isFinite(tSec)) return;
+  if (!player) return;
   player.currentTime = Math.max(0, tSec - 1);
 }
 
@@ -682,6 +1180,7 @@ async function sendDanmaku() {
   btn.disabled = true;
   input.value = '';
   var t = $('player').currentTime || 0;
+  if (isOnlineVideo()) t = getCurrentTime();
   // 乐观渲染：立刻本地飞出去，后端广播回来的同一条按 id 去重
   var localId = 'local-' + Date.now();
   danmaku.push({ id: localId, t_sec: t, kind: 'user', text: text });
@@ -731,10 +1230,18 @@ function toggleFullscreen() {
 }
 
 async function closePlayer() {
+  stopScreenLook(true);
   var player = $('player');
   player.pause();
   player.removeAttribute('src');
   player.load();
+  player.classList.remove('hidden-player');
+  var frame = $('biliPlayer');
+  frame.removeAttribute('src');
+  frame.classList.add('hidden-player');
+  $('officialCompanion').classList.remove('on');
+  onlineClock = null;
+  showOnlineClockBar(false);
   if (danmaku) danmaku.stop();
   if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = 0; }
   hideReplyHint();

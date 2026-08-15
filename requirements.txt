@@ -4,3 +4,5 @@ httpx
 aiosqlite
 opencv-python
 pydantic
+psutil
+pywin32; platform_system == "Windows"

@@ -58,6 +58,7 @@ class SceneCommentTestCase(unittest.IsolatedAsyncioTestCase):
                 FakeCue(101, 103, "对不起。"),
             ])),
             mock.patch.object(dm, "list_danmaku", mock.AsyncMock(return_value=[])),
+            mock.patch.object(dm, "list_session_notes", mock.AsyncMock(return_value=[])),
             mock.patch.object(dm, "insert_danmaku", mock.AsyncMock(
                 side_effect=lambda rows: self.inserted.extend(rows) or len(rows))),
             mock.patch.object(dm, "_broadcast_danmaku", mock.AsyncMock(
@@ -211,6 +212,51 @@ class TestWorksWithoutSubtitles(SceneCommentTestCase):
         self.assertEqual(rows, [])
         self.assertGreater(dm._scene_last_look.get(SID, 0), 0,
                            "失败没记时间，会变成每次心跳都重试")
+
+
+class TestOnlineScreenLook(SceneCommentTestCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        dm.get_video.return_value = {
+            "video_id": VID,
+            "display_name": "Bilibili online",
+            "subtitle_path": "",
+            "subtitle_offset_sec": 0,
+            "rel_path": "online:bilibili:BV1xx411c7mD:p1",
+        }
+
+    async def test_screen_crop_can_generate_scene_comment(self):
+        rows = await dm.maybe_generate_screen_comment(
+            VID, SID, 100.0, frame_url="/uploads/cinema_frames/screen.jpg")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["kind"], "scene")
+        self.assertEqual(rows[0]["session_id"], SID)
+        self.assertEqual(self.inserted, rows)
+        self.assertEqual(self.broadcasted, rows)
+
+    async def test_official_page_capture_mode_is_accepted(self):
+        rows = await dm.maybe_generate_screen_comment(
+            VID, SID, 100.0, frame_url="/uploads/cinema_frames/screen.jpg",
+            capture_mode="official_page")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["kind"], "scene")
+
+    async def test_screen_prompt_knows_it_only_sees_video_crop(self):
+        await dm.maybe_generate_screen_comment(
+            VID, SID, 100.0, frame_url="/uploads/cinema_frames/screen.jpg")
+        sys_prompt = self.prompts[0][0]["content"]
+        self.assertIn("用户主动授权", sys_prompt)
+        self.assertIn("Bilibili 播放器画面", sys_prompt)
+        self.assertIn("不是完整屏幕", sys_prompt)
+        self.assertIn("看不到声音", sys_prompt)
+        self.assertIn("弹幕区或聊天区", sys_prompt)
+        self.assertIn("不要编台词", sys_prompt)
+
+    async def test_screen_look_requires_vision_model(self):
+        with mock.patch.object(dm, "model_has_vision", lambda key: False):
+            with self.assertRaises(dm.CinemaError):
+                await dm.maybe_generate_screen_comment(
+                    VID, SID, 100.0, frame_url="/uploads/cinema_frames/screen.jpg")
 
 
 class TestLookGate(unittest.TestCase):
