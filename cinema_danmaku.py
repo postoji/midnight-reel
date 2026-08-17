@@ -777,9 +777,17 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
         private_context = await _cinema_private_context()
         plot_context = await _session_plot_context(session_id, now_sec)
         tail = ""
-        if str(video.get("rel_path") or "").startswith("online:bilibili:"):
+        if str(video.get("rel_path") or "").startswith("online:"):
+            provider_label = "官方平台"
+            rel_path = str(video.get("rel_path") or "")
+            if rel_path.startswith("online:bilibili:"):
+                provider_label = "Bilibili"
+            elif rel_path.startswith("online:youku:"):
+                provider_label = "优酷"
+            elif rel_path.startswith("online:iqiyi:"):
+                provider_label = "爱奇艺"
             tail = (
-                "\n这是 Bilibili 官方播放器里的在线陪看。你不能读取官方播放器画面、字幕或声音，"
+                f"\n这是{provider_label} 官方播放器里的在线陪看。你不能读取官方播放器画面、字幕或声音，"
                 "所以不要假装看见了具体画面，也不要编剧情。\n"
                 "先回应她刚才这句话，可以围绕她的情绪、吐槽、反应和你们一起看的氛围接一句。\n"
                 "只输出 JSON 数组，不要任何解释文字：\n"
@@ -1310,7 +1318,7 @@ async def maybe_generate_scene_comment(video_id: str, session_id: str, now_sec: 
 async def maybe_generate_screen_comment(video_id: str, session_id: str, now_sec: float,
                                         *, frame_url: str, capture_mode: str = "player_crop",
                                         model_key: str = "") -> list[dict]:
-    """Bilibili 在线陪看：用户授权后，前端只裁播放器画面传进来；这里只基于这张图轻声发一条有感弹幕。"""
+    """官方平台在线陪看：用户授权后，前端只裁播放器画面传进来；这里只基于这张图轻声发一条有感弹幕。"""
     video_id = str(video_id or "")
     session_id = str(session_id or "")
     now_sec = max(0.0, float(now_sec or 0))
@@ -1330,7 +1338,7 @@ async def maybe_generate_screen_comment(video_id: str, session_id: str, now_sec:
         video = await get_video(video_id)
         if not video:
             return []
-        if not str(video.get("rel_path") or "").startswith("online:bilibili:"):
+        if not str(video.get("rel_path") or "").startswith("online:"):
             return []
         model_key = model_key or get_cinema_model_key()
         if not model_has_vision(model_key):
@@ -1345,15 +1353,23 @@ async def maybe_generate_screen_comment(video_id: str, session_id: str, now_sec:
         private_context = await _cinema_private_context(limit=4)
         plot_context = await _session_plot_context(session_id, now_sec)
         ai_name, ai_persona = _persona()
+        rel_path = str(video.get("rel_path") or "")
+        provider_label = "官方平台"
+        if rel_path.startswith("online:bilibili:"):
+            provider_label = "Bilibili"
+        elif rel_path.startswith("online:youku:"):
+            provider_label = "优酷"
+        elif rel_path.startswith("online:iqiyi:"):
+            provider_label = "爱奇艺"
         messages = build_scene_comment_messages(
             ai_name=ai_name, ai_persona=ai_persona,
-            video_title=video.get("display_name") or "Bilibili 在线视频",
+            video_title=video.get("display_name") or "官方平台在线视频",
             now_sec=now_sec, nearby_cues=[], recent_danmaku=recent,
             frame_urls=[frame_url], reasons=["screen_share_crop"],
             private_context=private_context, plot_context=plot_context,
         )
         messages[0]["content"] += (
-            "\n这是用户主动授权分享并自动裁剪出来的 Bilibili 播放器画面，不是完整屏幕。"
+            f"\n这是用户主动授权分享并自动裁剪出来的{provider_label} 播放器画面，不是完整屏幕。"
             "你看不到声音、官方字幕、弹幕区或聊天区，也不要提截图、授权、裁剪这些技术细节。"
             "只根据画面里真的看得出的表情、动作、构图和氛围，像坐在她旁边一样轻声发一条有感弹幕；"
             "看不清就保持沉默，不要编台词、人物姓名或剧情因果。\n"

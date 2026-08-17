@@ -88,10 +88,71 @@ class BilibiliBody(BaseModel):
     title: str = ""
 
 
+class OfficialOnlineBody(BaseModel):
+    url: str
+    page: int = 0
+    title: str = ""
+
+
 _BVID_RE = re.compile(r"\b(BV[0-9A-Za-z]{10,})\b")
 _AV_RE = re.compile(r"(?:^|[^\w])av(\d+)\b", re.I)
 _EP_RE = re.compile(r"(?:^|[^\w])ep(\d+)\b", re.I)
 _SS_RE = re.compile(r"(?:^|[^\w])ss(\d+)\b", re.I)
+
+_OFFICIAL_PROVIDERS = {
+    "youku": {
+        "label": "优酷",
+        "domains": ("youku.com",),
+        "video_id_prefix": "youku_",
+    },
+    "iqiyi": {
+        "label": "爱奇艺",
+        "domains": ("iqiyi.com", "iq.com"),
+        "video_id_prefix": "iqiyi_",
+    },
+}
+
+
+def _is_online_rel_path(rel_path: str) -> bool:
+    return str(rel_path or "").startswith("online:")
+
+
+def _provider_for_host(host: str) -> str:
+    h = str(host or "").lower().split(":")[0]
+    if h.startswith("www."):
+        h = h[4:]
+    if h.startswith("m."):
+        h = h[2:]
+    for provider, cfg in _OFFICIAL_PROVIDERS.items():
+        if any(h == d or h.endswith("." + d) for d in cfg["domains"]):
+            return provider
+    return ""
+
+
+def _parse_official_ref(raw: str, title: str = "") -> dict:
+    text = str(raw or "").strip()
+    if not text:
+        raise CinemaError("先粘贴优酷、爱奇艺或 B 站链接")
+    parsed = urlparse(text)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise CinemaError("优酷和爱奇艺请粘贴完整网页链接")
+    provider = _provider_for_host(parsed.netloc)
+    if not provider:
+        raise CinemaError("暂时只支持优酷、爱奇艺和 B 站官方页面陪看")
+    clean = parsed._replace(fragment="")
+    watch_url = clean.geturl()
+    digest = hashlib.sha1(f"{provider}:{watch_url}".encode("utf-8")).hexdigest()[:16]
+    cfg = _OFFICIAL_PROVIDERS[provider]
+    return {
+        "video_id": cfg["video_id_prefix"] + digest,
+        "provider": provider,
+        "provider_label": cfg["label"],
+        "watch_url": watch_url,
+        "embed_url": "",
+        "rel_path": f"online:{provider}:{digest}",
+        "title": str(title or "").strip() or f"{cfg['label']}官方页面",
+        "official_only": True,
+    }
 
 
 def _parse_bilibili_ref(raw: str, page: int = 0) -> dict:
@@ -243,7 +304,7 @@ async def cinema_library():
     root = get_cinema_root()
     videos = [
         v for v in await list_videos()
-        if not str(v.get("rel_path") or "").startswith("online:bilibili:")
+        if not _is_online_rel_path(str(v.get("rel_path") or ""))
     ]
     for v in videos:
         v["danmaku_counts"] = await count_danmaku_by_kind(v["video_id"])
@@ -295,6 +356,42 @@ async def cinema_bilibili_online(body: BilibiliBody):
         await upsert_video(db, video)
         await db.commit()
     return {"ok": True, "video": video, "info": info, **ref}
+
+
+@router.post("/api/cinema/online/official")
+async def cinema_official_online(body: OfficialOnlineBody):
+    raw = str(body.url or "").strip()
+    if re.search(r"bilibili\.com|(^|\s)(BV[0-9A-Za-z]{10,}|av\d+)\b", raw, re.I):
+        out = await cinema_bilibili_online(BilibiliBody(
+            url=body.url,
+            page=body.page,
+            title=body.title,
+        ))
+        out["provider"] = "bilibili"
+        out["provider_label"] = "Bilibili"
+        out["official_only"] = bool(out.get("ep_id") or out.get("season_id"))
+        return out
+
+    try:
+        ref = _parse_official_ref(body.url, body.title)
+    except CinemaError as e:
+        raise HTTPException(400, str(e))
+    video = {
+        "video_id": ref["video_id"],
+        "rel_path": ref["rel_path"],
+        "display_name": ref["title"],
+        "container": ref["provider"],
+        "playable": "ok",
+        "playable_reason": f"使用{ref['provider_label']}官方页面播放，rose-cinema 只保存本地陪看弹幕。",
+        "missing": 0,
+        "subtitle_path": "",
+        "subtitle_cues": 0,
+        "duration_sec": 0,
+    }
+    async with get_db() as db:
+        await upsert_video(db, video)
+        await db.commit()
+    return {"ok": True, "video": video, "info": {}, **ref}
 
 
 @router.get("/api/cinema/videos/{video_id}")
@@ -519,8 +616,8 @@ async def cinema_screen_look(session_id: str, body: ScreenLookBody):
     video = await get_video(video_id)
     if not video:
         raise HTTPException(404, "影片不存在")
-    if not str(video.get("rel_path") or "").startswith("online:bilibili:"):
-        raise HTTPException(400, "屏幕陪看只用于 Bilibili 在线播放器")
+    if not _is_online_rel_path(str(video.get("rel_path") or "")):
+        raise HTTPException(400, "屏幕陪看只用于官方平台在线陪看")
     frame_url = _save_screen_frame(body.image_data, video_id)
     try:
         rows = await maybe_generate_screen_comment(

@@ -2,7 +2,7 @@ import unittest
 from unittest import mock
 
 from routes import cinema as cinema_routes
-from routes.cinema import BilibiliBody, _parse_bilibili_ref
+from routes.cinema import BilibiliBody, OfficialOnlineBody, _parse_bilibili_ref, _parse_official_ref
 
 
 class TestBilibiliOnlineRef(unittest.TestCase):
@@ -41,6 +41,29 @@ class TestBilibiliOnlineRef(unittest.TestCase):
         self.assertIn("seasonId=12345", out["embed_url"])
 
 
+class TestOfficialOnlineRef(unittest.TestCase):
+    def test_parse_youku_to_official_page(self):
+        out = _parse_official_ref("https://v.youku.com/v_show/id_XNjQxOTY0.html")
+        self.assertEqual(out["provider"], "youku")
+        self.assertEqual(out["provider_label"], "优酷")
+        self.assertEqual(out["embed_url"], "")
+        self.assertTrue(out["watch_url"].startswith("https://v.youku.com/"))
+        self.assertTrue(out["rel_path"].startswith("online:youku:"))
+        self.assertTrue(out["official_only"])
+
+    def test_parse_iqiyi_to_official_page(self):
+        out = _parse_official_ref("https://www.iqiyi.com/v_19rr7p.html")
+        self.assertEqual(out["provider"], "iqiyi")
+        self.assertEqual(out["provider_label"], "爱奇艺")
+        self.assertEqual(out["embed_url"], "")
+        self.assertTrue(out["watch_url"].startswith("https://www.iqiyi.com/"))
+        self.assertTrue(out["rel_path"].startswith("online:iqiyi:"))
+
+    def test_rejects_unknown_official_provider(self):
+        with self.assertRaises(Exception):
+            _parse_official_ref("https://example.com/watch/1")
+
+
 class TestBilibiliOnlineRoute(unittest.IsolatedAsyncioTestCase):
     async def test_library_hides_online_bilibili_records(self):
         rows = [
@@ -53,6 +76,11 @@ class TestBilibiliOnlineRoute(unittest.IsolatedAsyncioTestCase):
                 "video_id": "bili1",
                 "rel_path": "online:bilibili:ep285026:p1",
                 "display_name": "B 站临时陪看",
+            },
+            {
+                "video_id": "youku1",
+                "rel_path": "online:youku:abc",
+                "display_name": "优酷临时陪看",
             },
         ]
         with mock.patch.object(cinema_routes, "get_cinema_root", return_value=None), \
@@ -131,6 +159,36 @@ class TestBilibiliOnlineRoute(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inserted["display_name"], "本地标题")
         self.assertEqual(inserted["duration_sec"], 0)
         self.assertEqual(out["info"], {})
+
+    async def test_official_route_accepts_youku(self):
+        class DummyDb:
+            async def commit(self):
+                pass
+
+        class DummyContext:
+            async def __aenter__(self):
+                return DummyDb()
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        inserted = {}
+
+        async def fake_upsert(db, video):
+            inserted.update(video)
+
+        with mock.patch.object(cinema_routes, "get_db", return_value=DummyContext()), \
+             mock.patch.object(cinema_routes, "upsert_video", mock.AsyncMock(side_effect=fake_upsert)):
+            out = await cinema_routes.cinema_official_online(
+                OfficialOnlineBody(url="https://v.youku.com/v_show/id_XNjQxOTY0.html")
+            )
+
+        self.assertTrue(out["ok"])
+        self.assertTrue(out["official_only"])
+        self.assertEqual(out["provider"], "youku")
+        self.assertEqual(inserted["container"], "youku")
+        self.assertTrue(inserted["rel_path"].startswith("online:youku:"))
+        self.assertEqual(out["embed_url"], "")
 
 
 if __name__ == "__main__":

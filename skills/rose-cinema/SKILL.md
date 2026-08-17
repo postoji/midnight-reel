@@ -1,6 +1,6 @@
 ---
 name: rose-cinema
-description: Install, update, inspect, and explain the rose-cinema cinema module for any frontend/backend integration, including Bilibili official-page co-watching, floating danmaku, AI replies, and secret-scan checks.
+description: Install, update, inspect, and explain the rose-cinema cinema module for any frontend/backend integration, including Bilibili/Youku/iQiyi official-page co-watching, floating danmaku, AI replies, and secret-scan checks.
 ---
 
 # Rose Cinema
@@ -45,11 +45,11 @@ configured together.
 - The page can also remember the backend in local storage.
 - WebSocket access follows the same backend base unless `ws_base` is set explicitly.
 
-## Bilibili Official-Page Mode
+## Official-Page Mode
 
-- Do not bypass Bilibili membership, DRM, anti-hotlinking, or official playback restrictions.
+- Do not bypass platform membership, DRM, anti-hotlinking, or official playback restrictions.
 - `BV` and `av` links can use the official iframe/player.
-- `ep` and `ss` links should open the official page for legitimate playback.
+- `ep`, `ss`, Youku, and iQiyi links should open the official page for legitimate playback.
 - The floating danmaku window and the small send window provide the private-rose experience.
 
 ## Verification

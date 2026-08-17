@@ -17,11 +17,22 @@
 </script>
 <link rel="stylesheet" href="/static/common.css">
 <style>
+.sub-page { max-width: none; width: 100%; }
 .library-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.library-view .top-bar {
+  width: min(100%, 1280px); margin: 0 auto; border-left: 1px solid transparent; border-right: 1px solid transparent;
+}
+.library-view .page-content {
+  width: min(100%, 1280px); margin: 0 auto; padding: 24px 28px 34px;
+}
+.library-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start;
+}
+.library-main, .library-side { min-width: 0; }
 
 .lib-status {
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-  padding: 12px; margin-bottom: 12px; font-size: 13px; color: var(--text2); line-height: 1.6;
+  padding: 14px; margin-bottom: 12px; font-size: 13px; color: var(--text2); line-height: 1.65;
 }
 .lib-status .warn { color: #e06c5a; }
 .impression-card {
@@ -37,34 +48,45 @@
 .imp-body { margin-top: 8px; font-size: 14px; color: var(--text); line-height: 1.7; white-space: pre-wrap; }
 .imp-foot { margin-top: 8px; font-size: 12px; color: var(--text2); }
 .imp-foot a { color: var(--accent); }
-.lib-actions { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.lib-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
 .lib-actions button {
-  flex: 1; min-width: 110px; padding: 10px; border-radius: 10px; font-size: 13px;
+  min-width: 0; padding: 11px 12px; border-radius: 10px; font-size: 13px;
   background: var(--surface2); border: 1px solid var(--border); color: var(--text); cursor: pointer;
 }
 .lib-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .online-box {
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-  padding: 12px; margin-bottom: 12px;
+  padding: 16px; margin-bottom: 14px;
 }
-.online-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 8px; }
+.online-title { font-size: 15px; font-weight: 700; color: var(--text); margin-bottom: 10px; }
 .online-form { display: flex; gap: 8px; align-items: center; }
 .online-form input {
-  flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px;
+  flex: 1; min-width: 0; padding: 12px 14px; border-radius: 10px; font-size: 14px;
   border: 1px solid var(--border); background: var(--surface2); color: var(--text);
 }
+.page-field {
+  flex: 0 0 108px; display: flex; align-items: center; gap: 6px;
+  padding: 0 8px 0 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface2); color: var(--text2);
+}
+.page-field.dim { opacity: 0.46; }
+.page-field span { flex-shrink: 0; font-size: 12px; font-weight: 700; }
 .online-form input.page {
-  flex: 0 0 72px; text-align: center;
+  width: 44px; flex: 1; min-width: 0; text-align: center; padding: 11px 0;
+  border: 0; background: transparent; color: var(--text);
 }
 .online-form button {
-  padding: 10px 14px; border-radius: 10px; border: 1px solid var(--accent);
-  background: var(--accent); color: #fff; cursor: pointer;
+  min-width: 86px; padding: 12px 16px; border-radius: 10px; border: 1px solid var(--accent);
+  background: var(--accent); color: #fff; cursor: pointer; font-weight: 700;
 }
 .online-note { margin-top: 7px; font-size: 12px; color: var(--text3); line-height: 1.6; }
 
-.movie-list { display: flex; flex-direction: column; gap: 12px; }
+.movie-list {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px;
+}
 .movie-card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+  min-height: 154px; display: flex; flex-direction: column;
 }
 .movie-title { font-size: 15px; font-weight: 600; color: var(--text); word-break: break-all; }
 .movie-meta { font-size: 12px; color: var(--text3); margin-top: 4px; line-height: 1.7; }
@@ -76,9 +98,9 @@
 .tag.risky { background: rgba(220,160,60,0.18); color: #d59b3c; }
 .tag.remux { background: rgba(90,140,240,0.18); color: #5b8af7; }
 .tag.no { background: rgba(220,90,80,0.18); color: #e06c5a; }
-.movie-btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.movie-btns { display: flex; gap: 8px; margin-top: auto; padding-top: 12px; flex-wrap: wrap; }
 .movie-btns button {
-  padding: 7px 14px; border-radius: 8px; font-size: 12px; cursor: pointer;
+  padding: 8px 13px; border-radius: 8px; font-size: 12px; cursor: pointer;
   background: var(--surface2); border: 1px solid var(--border); color: var(--text);
 }
 .movie-btns button.play { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -189,12 +211,26 @@
   .reply-hint .dots i { animation: none; opacity: 0.7; }
 }
 
+@media (max-width: 900px) {
+  .library-view .page-content { padding: 16px; }
+  .library-grid { display: block; }
+  .lib-actions { display: flex; flex-wrap: wrap; }
+  .lib-actions button { flex: 1; min-width: 110px; }
+  .movie-list { display: flex; flex-direction: column; gap: 12px; }
+  .movie-card { min-height: 0; display: block; padding: 12px; }
+  .movie-btns { margin-top: 10px; padding-top: 0; }
+}
+
 /* 窄屏（手机竖屏）：侧栏改成底部抽屉，320px 一列在 400pt 宽上没法看 */
 @media (max-width: 720px) {
   .player-body { flex-direction: column; }
   .chat-panel {
     width: auto; height: 38vh; border-left: none; border-top: 1px solid var(--border);
   }
+  .online-form { flex-wrap: wrap; }
+  .online-form input:first-child { flex-basis: 100%; }
+  .page-field { flex: 1 1 112px; }
+  .online-form button { flex: 1; }
 }
 
 .send-bar {
@@ -270,28 +306,37 @@
         <div class="imp-body" id="impBody"></div>
         <div class="imp-foot">已存进记忆库 · <a href="/memory">去看看</a></div>
       </div>
-      <div class="lib-status" id="libStatus">正在读取片库…</div>
-      <div class="online-box">
-        <div class="online-title">Bilibili 在线陪看</div>
-        <div class="online-form">
-          <input type="text" id="biliUrl" placeholder="粘贴 BV 号或 B 站视频链接" autocomplete="off">
-          <input type="number" id="biliPage" class="page" min="1" value="1" aria-label="分 P">
-          <button type="button" onclick="openBilibiliFromInput()">陪看</button>
+      <div class="library-grid">
+        <div class="library-main">
+          <div class="online-box">
+            <div class="online-title">官方平台在线陪看</div>
+            <div class="online-form">
+              <input type="text" id="biliUrl" placeholder="粘贴 B 站 / 优酷 / 爱奇艺链接" autocomplete="off">
+              <label class="page-field" id="biliPageField" title="B 站多 P 视频用；优酷和爱奇艺保持 1 就行">
+                <span>分P</span>
+                <input type="number" id="biliPage" class="page" min="1" value="1" aria-label="分 P 页码">
+              </label>
+              <button type="button" onclick="openOfficialFromInput()">陪看</button>
+            </div>
+            <div class="online-note">视频仍由官方平台播放；rose-cinema 只负责本地陪看弹幕、回应和观后感，不解析会员视频流。</div>
+          </div>
+          <div class="online-box">
+            <div class="online-title">接入后端</div>
+            <div class="online-form">
+              <input type="url" id="apiBaseInput" placeholder="留空=同源；也可填 https://cinema.example.com">
+              <button type="button" onclick="saveApiBase()">保存</button>
+            </div>
+            <div class="online-note">前端和后端分离时在这里填后端地址。保存后会记住，留空则回到同源。</div>
+          </div>
         </div>
-        <div class="online-note">视频仍由 Bilibili 官方播放器播放；私有玫瑰只负责本地陪看弹幕、回应和观后感。</div>
-      </div>
-      <div class="online-box">
-        <div class="online-title">接入后端</div>
-        <div class="online-form">
-          <input type="url" id="apiBaseInput" placeholder="留空=同源；也可填 https://cinema.example.com">
-          <button type="button" onclick="saveApiBase()">保存</button>
+        <div class="library-side">
+          <div class="lib-status" id="libStatus">正在读取片库…</div>
+          <div class="lib-actions">
+            <button type="button" onclick="scanLibrary(false)">扫描片库</button>
+            <button type="button" onclick="scanLibrary(true)">重新探测</button>
+            <button type="button" class="primary" onclick="location.href='/settings'">去设置</button>
+          </div>
         </div>
-        <div class="online-note">前端和后端分离时在这里填后端地址。保存后会记住，留空则回到同源。</div>
-      </div>
-      <div class="lib-actions">
-        <button type="button" onclick="scanLibrary(false)">扫描片库</button>
-        <button type="button" onclick="scanLibrary(true)">重新探测</button>
-        <button type="button" class="primary" onclick="location.href='/settings'">去设置</button>
       </div>
       <div class="movie-list" id="movieList"></div>
     </div>
@@ -316,8 +361,8 @@
           <div class="official-companion" id="officialCompanion">
             <div class="box">
               <div class="title">官方页面陪看</div>
-              <div class="text">这类影视内容在外链播放器里可能只有试看。去 B 站官方页面看全片，私有玫瑰保留计时、弹幕和寒骸陪看。</div>
-              <button type="button" onclick="openOfficialWatchPage()">打开 B 站并悬浮弹幕</button>
+              <div class="text" id="officialCompanionText">这类影视内容在外链播放器里可能只有试看。去官方页面看全片，rose-cinema 保留计时、弹幕和寒骸陪看。</div>
+              <button type="button" id="officialOpenBtn" onclick="openOfficialWatchPage()">打开 B 站并悬浮弹幕</button>
             </div>
           </div>
           <div class="dm-layer" id="dmLayer"></div>
@@ -395,6 +440,15 @@ function saveApiBase() {
   var value = setCinemaApiBase(input ? input.value : '');
   showToast(value ? '后端地址已保存' : '已切回同源');
   setTimeout(function () { location.reload(); }, 250);
+}
+
+function refreshPageFieldHint() {
+  var raw = ($('biliUrl') && $('biliUrl').value || '').trim();
+  var field = $('biliPageField');
+  if (!field) return;
+  var isBilibili = !raw || /bilibili\.com|(^|\s)(BV[0-9A-Za-z]{10,}|av\d+)\b/i.test(raw);
+  field.classList.toggle('dim', !isBilibili);
+  field.title = isBilibili ? 'B 站多 P 视频用' : '优酷和爱奇艺通常不用分 P，保持 1 就行';
 }
 
 /* ── 片库 ── */
@@ -540,6 +594,36 @@ function parseBilibiliTitle(raw) {
   return 'Bilibili 在线视频';
 }
 
+function parseOfficialTitle(raw) {
+  var text = String(raw || '').trim();
+  if (/youku\.com/i.test(text)) return '优酷官方页面';
+  if (/iqiyi\.com|iq\.com/i.test(text)) return '爱奇艺官方页面';
+  return parseBilibiliTitle(text);
+}
+
+async function openOfficialFromInput() {
+  var raw = $('biliUrl').value.trim();
+  if (/bilibili\.com|(^|\s)(BV[0-9A-Za-z]{10,}|av\d+)\b/i.test(raw)) {
+    return openBilibiliFromInput();
+  }
+  var page = Math.max(1, parseInt($('biliPage').value || '1', 10) || 1);
+  if (!raw) {
+    showToast('先粘贴 B 站、优酷或爱奇艺链接');
+    return;
+  }
+  try {
+    var res = await api('POST', '/api/cinema/online/official', {
+      url: raw,
+      page: page,
+      title: parseOfficialTitle(raw)
+    });
+    if (res.official_only || res.ep_id || res.season_id) openOfficialCompanion(res);
+    else openBilibiliPlayer(res);
+  } catch (e) {
+    showToast('❌ ' + (e.message || '打开失败'));
+  }
+}
+
 async function openBilibiliFromInput() {
   var raw = $('biliUrl').value.trim();
   var page = Math.max(1, parseInt($('biliPage').value || '1', 10) || 1);
@@ -583,7 +667,7 @@ function updatePregenBar(d) {
 
 /* ── 播放器 ── */
 function isOnlineVideo() {
-  return currentVideo && currentVideo.source === 'bilibili';
+  return currentVideo && (currentVideo.source === 'bilibili' || currentVideo.source === 'official');
 }
 
 function isOfficialCompanion() {
@@ -887,6 +971,8 @@ function openBilibiliPlayer(info) {
     video_id: info.video_id,
     display_name: title,
     source: 'bilibili',
+    provider: info.provider || 'bilibili',
+    provider_label: info.provider_label || 'Bilibili',
     embed_url: info.embed_url,
     watch_url: info.watch_url
   };
@@ -905,7 +991,7 @@ function openBilibiliPlayer(info) {
   frame.classList.remove('hidden-player');
 
   $('playerName').textContent = currentVideo.display_name;
-  var hint = ['Bilibili 官方播放器'];
+  var hint = [(currentVideo.provider_label || '官方平台') + '官方播放器'];
   if (meta.owner) hint.push('UP：' + meta.owner);
   if (page.part) hint.push('P' + info.page + '：' + page.part);
   hint.push('弹幕按本地陪看时间记录');
@@ -925,15 +1011,18 @@ function openBilibiliPlayer(info) {
   setTimeout(function () { if (danmaku) danmaku.measure(); }, 320);
 }
 
-function openBilibiliOfficialCompanion(info) {
+function openOfficialCompanion(info) {
   stopScreenLook(true);
   var meta = info.info || {};
   var page = (meta.pages || []).filter(function (p) { return Number(p.page) === Number(info.page); })[0] || {};
   var title = (info.video && info.video.display_name) || meta.title || parseBilibiliTitle(info.watch_url || info.ep_id || '');
+  var providerLabel = info.provider_label || (info.provider === 'youku' ? '优酷' : info.provider === 'iqiyi' ? '爱奇艺' : 'Bilibili');
   currentVideo = {
     video_id: info.video_id,
     display_name: title,
-    source: 'bilibili',
+    source: info.provider === 'bilibili' || !info.provider ? 'bilibili' : 'official',
+    provider: info.provider || 'bilibili',
+    provider_label: providerLabel,
     official_companion: true,
     embed_url: info.embed_url,
     watch_url: info.watch_url
@@ -951,9 +1040,11 @@ function openBilibiliOfficialCompanion(info) {
   frame.removeAttribute('src');
   frame.classList.add('hidden-player');
   $('officialCompanion').classList.add('on');
+  $('officialCompanionText').textContent = '这类影视内容请在 ' + providerLabel + ' 官方页面播放。rose-cinema 保留计时、弹幕和寒骸陪看。';
+  $('officialOpenBtn').textContent = '打开' + providerLabel + '并悬浮弹幕';
 
   $('playerName').textContent = currentVideo.display_name;
-  var hint = ['Bilibili 官方页面陪看'];
+  var hint = [providerLabel + '官方页面陪看'];
   if (meta.owner) hint.push(meta.owner);
   if (page.part) hint.push(page.part);
   hint.push('去官方页看全片，这里保留弹幕和寒骸陪看');
@@ -971,6 +1062,10 @@ function openBilibiliOfficialCompanion(info) {
   startSession(info.video_id);
   showOnlineClockBar(true);
   setTimeout(function () { if (danmaku) danmaku.measure(); }, 320);
+}
+
+function openBilibiliOfficialCompanion(info) {
+  return openOfficialCompanion(info);
 }
 
 function openOfficialWatchPage() {
@@ -1362,6 +1457,10 @@ function dismissImpression() {
 
 loadLibrary();
 syncApiBaseInput();
+if ($('biliUrl')) {
+  $('biliUrl').addEventListener('input', refreshPageFieldHint);
+  refreshPageFieldHint();
+}
 </script>
 </body>
 </html>
