@@ -3,7 +3,7 @@
   "display_name": "一起看电影",
   "version": "0.2.3",
   "kind": "cinema-module",
-  "description": "私有玫瑰的一起看电影模块：本地片库、B 站/优酷/爱奇艺官方页陪看、悬浮弹幕、发送浮窗、视觉陪看和观后感记忆。",
+  "description": "可独立运行、也可接入任意宿主的“一起看电影”模块：本地片库播放、B 站/优酷/爱奇艺官方页陪看、悬浮弹幕、AI 回应、视觉陪看和观后感记忆。",
   "entry": {
     "router_module": "routes.cinema",
     "router_variable": "router",

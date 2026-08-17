@@ -1,7 +1,7 @@
 {
   "name": "rose-cinema",
   "version": "0.2.3",
-  "description": "私有玫瑰的一起看电影插件，包含本地片库、B 站/优酷/爱奇艺官方页陪看、悬浮弹幕和视觉陪看能力。",
+  "description": "把“一起看电影”接入任意前端或宿主项目：本地片库、官方平台陪看、悬浮弹幕、AI 回应、视觉陪看和观后感记忆。",
   "author": {
     "name": "postoji",
     "url": "https://github.com/postoji"
@@ -19,8 +19,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "一起看电影",
-    "shortDescription": "给任意前端接入私有玫瑰影院和官方平台陪看。",
-    "longDescription": "这是一个通用的影院接入插件，用来把 rose-cinema 的一起看电影模块接入到任意前端或宿主项目。它包含本地片库、铺底弹幕、AI 回复、B 站/优酷/爱奇艺官方页陪看、桌面悬浮弹幕与发送浮窗、屏幕授权视觉陪看和观后感记忆。影院运行依赖这个仓库里的后端服务，不绑定单一宿主。",
+    "shortDescription": "一套可独立运行的私有影院陪看模块，支持本地电影和官方平台会员页陪看。",
+    "longDescription": "rose-cinema 是一套可独立运行、也可复制进任意 FastAPI 宿主的“一起看电影”模块。它提供本地片库扫描与播放、铺底弹幕、用户弹幕、AI 实时回应、B 站/优酷/爱奇艺官方页面陪看、桌面悬浮弹幕与发送浮窗、屏幕授权视觉陪看、临时剧情理解和观后感记忆。平台内容仍在官方页面合法播放；插件不绕过会员、不破解 DRM、不抓取或转存外链视频，只把私有玫瑰式的弹幕和 AI 陪伴层带到观影过程里。",
     "developerName": "postoji",
     "category": "Productivity",
     "capabilities": [
@@ -28,9 +28,10 @@
       "Write"
     ],
     "defaultPrompt": [
-      "把一起看电影接入我的前端",
-      "检查 rose-cinema 有没有泄露密钥",
-      "说明官方平台陪看怎么用"
+      "5 分钟教我跑起 rose-cinema",
+      "把一起看电影接入我的 FastAPI 项目",
+      "教我用 B 站/优酷/爱奇艺官方页陪看",
+      "检查 rose-cinema 发布前有没有泄露密钥或私人数据"
     ],
     "brandColor": "#FF80AB"
   }
