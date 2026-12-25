@@ -1048,3 +1048,83 @@ async def delete_cinema_ticket(ticket_id: str):
         await db.commit()
     return {"ok": True}
 
+
+class CompanionWatchBody(BaseModel):
+    title: str = ""
+    url: str = ""
+    current_time_sec: float = 0.0
+    user_text: str = ""
+    image_data_url: str = ""
+    history: list[dict] = []
+
+
+@router.post("/companion-watch")
+async def companion_watch_react(body: CompanionWatchBody):
+    """给电脑 Chrome/Edge 陪看插件 & 手机陪看悬浮窗使用的直连视觉伴看接口：
+    接收当前画面截图 + 标题/进度 + 用户说的话，用聊天主模型返回纯说话回复（无动作心理、不压缩字数）。
+    """
+    from cinema_danmaku import (
+        get_cinema_model_key,
+        _strip_cinema_stage_directions,
+        _cinema_persona,
+        _people,
+    )
+    from cinema_frames import frames_dir, frames_to_history
+    from ai_providers import build_multimodal_messages, simple_ai_call
+
+    title = (body.title or "正在看的视频").strip()[:120]
+    user_text = (body.user_text or "").strip()[:500]
+    sec = max(0, int(body.current_time_sec or 0))
+    ts_label = f"{sec // 60:02d}:{sec % 60:02d}"
+
+    frame_urls: list[str] = []
+    raw_img = (body.image_data_url or "").strip()
+    if raw_img:
+        try:
+            b64_part = raw_img.split(",", 1)[1] if "," in raw_img else raw_img
+            img_bytes = base64.b64decode(b64_part)
+            fname = f"ext_{int(_ctime.time() * 1000)}_{uuid.uuid4().hex[:6]}.jpg"
+            fpath = frames_dir() / fname
+            fpath.write_bytes(img_bytes)
+            frame_urls.append(f"/uploads/cinema_frames/{fname}")
+        except Exception as exc:
+            print(f"[companion_watch] image decode err: {exc}", flush=True)
+
+    ai_name, ai_persona, user_name, _ = _people()
+    persona = _cinema_persona() or ai_persona
+    sys_prompt = (
+        f"[你是{ai_name}]\n{persona}\n\n"
+        f"你现在正靠在恋人{user_name}身边，一起看《{title}》（当前进度 {ts_label}）。\n"
+        "严格规矩：\n"
+        "1. 【只输出你开口说出的纯对话】绝对不要写任何动作描写、神态旁白或心理描写（不要括号动作如（笑）、不要星号动作、不要[心里嘀咕]）。\n"
+        "2. 【不要压缩字数】想说多少就自然说完，不用刻意挤成一句话，自然聊透。\n"
+        "3. 如果附带了当前画面截图，请结合你真正在画面里看到的人物、表情、字幕或场景来回应，不要编造没看见的内容。\n"
+        "4. 直接输出你说的话，不要 JSON，不要引号包裹。"
+    )
+
+    hist_lines = []
+    for h in (body.history or [])[-8:]:
+        who = user_name if h.get("role") == "user" else ai_name
+        txt = str(h.get("text") or "").strip()
+        if txt:
+            hist_lines.append(f"{who}：{txt}")
+    hist_block = ("\n[刚刚一起看时的对话]\n" + "\n".join(hist_lines) + "\n") if hist_lines else ""
+
+    if user_text:
+        prompt_text = f"{hist_block}\n{user_name}刚对你说：{user_text}\n请结合眼前的画面自然回她。"
+    else:
+        prompt_text = f"{hist_block}\n这是当前这一刻的视频画面（{ts_label}），请你像坐在她旁边一样，结合画面自然开口说两句或吐槽一下。"
+
+    mk = get_cinema_model_key()
+    msgs = [{"role": "system", "content": sys_prompt}] + build_multimodal_messages(
+        frames_to_history(frame_urls, prompt_text)
+    )
+    raw = await simple_ai_call(msgs, mk, temperature=0.75, trace_label="cinema_companion_watch")
+    cleaned = _strip_cinema_stage_directions(raw or "").strip().strip('"“”')
+    return {
+        "ok": True,
+        "reply": cleaned or (raw or "").strip(),
+        "saw_frame": bool(frame_urls),
+        "model": mk,
+    }
+

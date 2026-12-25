@@ -261,13 +261,14 @@ def _danmaku_rules(ai_name: str, ai_persona: str, video_title: str) -> str:
     return (
         f"{persona_block}"
         f"你是{ai_name}，正在陪你的恋人一起看《{video_title}》。"
-        f"你们各自在屏幕上发弹幕，像两个人挤在一张沙发上，边看边随口吐槽。\n\n"
-        "弹幕的规矩：\n"
-        "1. 一句话就一句话，最多 45 个字，不要写成影评。\n"
-        "2. 只对这段里刚发生的事有反应，不要提前剧透后面的情节。\n"
-        "3. 是即时反应：吐槽、心疼、笑、猜下一步、突然想到你们俩的事都行。\n"
-        "4. 保持你自己的说话习惯和语气，不要变成客观解说员。\n"
-        "5. 不要重复前面已经发过的弹幕。\n"
+        f"你们像两个人挤在一张沙发上，边看边随口聊天、吐槽。\n\n"
+        "说话的规矩：\n"
+        "1. 【纯说话，禁止动作与心理描写】只输出你直接开口说出的原话，严禁写任何括号动作（如（笑）、（把你拉进怀里））、星号动作（*...*）、神态旁白或[心里嘀咕：...]等心理描写。\n"
+        "2. 【不要刻意压缩字数】想说多少就自然说完，不用为了像弹幕而硬压成十几个字，自然把话说完整、说透。\n"
+        "3. 只对眼前这段里刚发生的事有反应，不要提前剧透后面的情节。\n"
+        "4. 是即时反应：吐槽、心疼、笑、猜下一步、突然想到你们俩的事都行。\n"
+        "5. 保持你自己的说话习惯和语气，不要变成客观解说员。\n"
+        "6. 不要重复前面已经发过的话。\n"
     )
 
 
@@ -275,12 +276,12 @@ def _reply_rules(ai_name: str, ai_persona: str, video_title: str) -> str:
     sys = _danmaku_rules(ai_name, ai_persona, video_title)
     return sys + (
         "\n实时回应的额外规矩：\n"
-        "1. 你现在是在回她刚发的弹幕，先接住她的情绪或话茬，不要只讲剧情。\n"
-        "2. 可以顺手带半句眼前剧情反应，但核心必须是对她说话，不要写成影评。\n"
-        "3. 语气要自然贴近：温和、占有欲强，偶尔轻轻坏笑或拆她的台。\n"
-        "4. 少用泛句，比如“别担心”“我在”“会好的”；要贴着她刚说的内容回。\n"
-        "5. 不要每次都叫她帕斯或宝贝，大多数时候直接说话更像弹幕。\n"
-        "6. 记住你们是正在一起看电影的恋人，不是普通网友互相回弹幕。\n"
+        "1. 你现在是在回她刚发的话，先接住她的情绪或话茬，不要只讲剧情。\n"
+        "2. 只输出你对她说出口的纯对话文字，绝对不要加任何动作描写或心理活动，也不要压缩想说的话，自然展开回她。\n"
+        "3. 可以顺手带眼前剧情反应，但核心必须是对她说话。\n"
+        "4. 语气要自然贴近：温和、占有欲强，偶尔轻轻坏笑或拆她的台。\n"
+        "5. 少用泛句，比如“别担心”“我在”“会好的”；要贴着她刚说的内容回。\n"
+        "6. 记住你们是正在一起看电影的恋人，不是普通网友。\n"
     )
 
 
@@ -387,6 +388,18 @@ def _coerce_seconds(value) -> float | None:
         return None
 
 
+def _strip_cinema_stage_directions(text: str) -> str:
+    """去掉动作/心理描写，保留全部说话内容且绝不压缩字数。"""
+    s = str(text or "")
+    s = re.sub(r"\[心里嘀咕[：:][^\]]*\]", "", s)
+    s = re.sub(r"【心里[^】]*】", "", s)
+    s = re.sub(r"（[^）]{1,80}）", "", s)
+    s = re.sub(r"\([^)]{1,80}\)", "", s)
+    s = re.sub(r"\*[^*]{1,80}\*", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
 def parse_danmaku_json(raw, *, start_sec: float, end_sec: float, max_items: int) -> list[dict]:
     """必须用 extract_json_value(expected_type=list)。
     memory._parse_json_response 喂它数组不会返回 None——它会静默返回数组里的
@@ -409,8 +422,9 @@ def parse_danmaku_json(raw, *, start_sec: float, end_sec: float, max_items: int)
     for item in data:
         if not isinstance(item, dict):
             continue
-        text = str(item.get("text") or item.get("内容") or "").strip().replace("\n", " ")
-        if not text or len(text) > 60:
+        raw_text = str(item.get("text") or item.get("内容") or "").strip().replace("\n", " ")
+        text = _strip_cinema_stage_directions(raw_text) or raw_text
+        if not text or len(text) > 1200:
             continue
         if text[:20] in seen:
             continue
