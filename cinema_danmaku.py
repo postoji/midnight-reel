@@ -96,6 +96,7 @@ _drain_tasks: dict[str, asyncio.Task] = {}
 _scene_inflight: dict[str, float] = {}
 _scene_history: dict[str, list[float]] = {}
 _scene_last_look: dict[str, float] = {}   # session_id -> 上次真调视觉模型的时刻
+_screen_frame_by_session: dict[str, dict] = {}
 _note_inflight: dict[str, float] = {}
 
 
@@ -103,29 +104,61 @@ class CinemaError(Exception):
     pass
 
 
+def note_screen_frame(session_id: str, frame_url: str, *, capture_mode: str = "") -> None:
+    """Remember the latest authorized screen frame for follow-up danmaku replies."""
+    session_id = str(session_id or "").strip()
+    frame_url = str(frame_url or "").strip()
+    if not session_id or not frame_url:
+        return
+    _screen_frame_by_session[session_id] = {
+        "url": frame_url,
+        "capture_mode": str(capture_mode or "").strip(),
+        "created_at": time.time(),
+    }
+
+
 # ── 模型 ─────────────────────────────────────────
+def _active_main_chat_model_key() -> str:
+    """实时读取寒骸主私聊当前正在使用的模型，让一起看电影自动跟随主聊天模型。"""
+    try:
+        import sqlite3
+        from config import DATA_DIR
+        db_path = str(DATA_DIR / "chat.db")
+        conn = sqlite3.connect(db_path, timeout=2.0)
+        try:
+            row = conn.execute(
+                "SELECT model FROM conversations "
+                "WHERE (persona_id = 'aion' OR persona_id IS NULL OR persona_id = '') "
+                "AND model IS NOT NULL AND model != '' "
+                "ORDER BY updated_at DESC LIMIT 1"
+            ).fetchone()
+            if row and row[0]:
+                mk = str(row[0]).strip()
+                if mk in MODELS:
+                    return mk
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return ""
+
+
 def get_cinema_model_key() -> str:
-    """必须显式配。DEFAULT_MODEL 是个坏掉的常量（不在 MODELS 里），
-    resolve_model_key 兜底会落到「字典里第一个模型」，实测是个 vision=False 的，
-    弹幕要喂图，绝不能继承这个 bug。"""
+    """优先跟随寒骸主聊天当前模型；未找到时回退到 cinema_model_key。"""
+    main_key = _active_main_chat_model_key()
+    if main_key:
+        return main_key
     key = str(SETTINGS.get("cinema_model_key") or "").strip()
-    if not key:
-        raise CinemaError("还没选看电影用的模型，去设置页「一起看电影」里选一个（推荐 官Gem3.6flash）")
-    if key not in MODELS:
-        raise CinemaError(f"模型 {key} 不存在了，去设置页重新选一个")
-    return key
+    if key and key in MODELS:
+        return key
+    if MODELS:
+        return next(iter(MODELS.keys()))
+    raise CinemaError("当前没有可用模型，请先在聊天设置中配置模型")
 
 
 def get_cinema_text_model_key() -> str:
-    """弹幕回应和观后感用的模型，不喂图，只要文笔。
-    没配就退回识图模型（老配置只有一个键，退回去等于保持原行为），
-    但绝不退回 DEFAULT_MODEL——见 get_cinema_model_key 里那个 bug。"""
-    key = str(SETTINGS.get("cinema_text_model_key") or "").strip()
-    if not key:
-        return get_cinema_model_key()
-    if key not in MODELS:
-        raise CinemaError(f"模型 {key} 不存在了，去设置页重新选一个")
-    return key
+    """弹幕回应和观后感统一跟随主聊天当前模型。"""
+    return get_cinema_model_key()
 
 
 def model_has_vision(model_key: str) -> bool:
@@ -292,7 +325,8 @@ def build_pregen_messages(*, ai_name: str, ai_persona: str, video_title: str, se
 def build_reply_messages(*, ai_name: str, ai_persona: str, video_title: str, now_sec: float,
                          user_text: str, nearby_cues, recent_danmaku: list[dict],
                          memories: str = "", private_context: str = "",
-                         plot_context: str = "", tail: str = "") -> list[dict]:
+                         plot_context: str = "", tail: str = "",
+                         frame_urls: list[str] | None = None) -> list[dict]:
     from cinema_subtitles import cues_to_prompt_block
     sys = _reply_rules(ai_name, ai_persona, video_title)
     if memories:
@@ -322,7 +356,12 @@ def build_reply_messages(*, ai_name: str, ai_persona: str, video_title: str, now
         "t 填 0 就行。\n"
         "注意：先回应她这句话，可以顺手带半句眼前剧情反应；不要变成单纯影评。"
     ))
-    return [{"role": "system", "content": sys}, {"role": "user", "content": "\n".join(body)}]
+    text = "\n".join(body)
+    if frame_urls:
+        from cinema_frames import frames_to_history
+        from ai_providers import build_multimodal_messages
+        return [{"role": "system", "content": sys}, *build_multimodal_messages(frames_to_history(frame_urls, text))]
+    return [{"role": "system", "content": sys}, {"role": "user", "content": text}]
 
 
 # ── 解析 ─────────────────────────────────────────
@@ -765,7 +804,25 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
         video = await get_video(video_id)
         if not video:
             return []
-        model_key = model_key or get_cinema_text_model_key()
+        now_ts = time.time()
+        frame_info = _screen_frame_by_session.get(session_id) or {}
+        frame_urls = []
+        if frame_info and now_ts - float(frame_info.get("created_at") or 0) <= 60:
+            url = str(frame_info.get("url") or "").strip()
+            if url:
+                frame_urls = [url]
+        if frame_urls:
+            try:
+                vision_model_key = get_cinema_model_key()
+            except CinemaError:
+                vision_model_key = ""
+            if vision_model_key and model_has_vision(vision_model_key):
+                model_key = model_key or vision_model_key
+            else:
+                frame_urls = []
+                model_key = model_key or get_cinema_text_model_key()
+        else:
+            model_key = model_key or get_cinema_text_model_key()
         cues = await _load_cues_for(video)
         from cinema_subtitles import slice_cues
         nearby = slice_cues(cues, max(0.0, now_sec - 30), now_sec + 30)[:12]
@@ -786,14 +843,24 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
                 provider_label = "优酷"
             elif rel_path.startswith("online:iqiyi:"):
                 provider_label = "爱奇艺"
-            tail = (
-                f"\n这是{provider_label} 官方播放器里的在线陪看。你不能读取官方播放器画面、字幕或声音，"
-                "所以不要假装看见了具体画面，也不要编剧情。\n"
-                "先回应她刚才这句话，可以围绕她的情绪、吐槽、反应和你们一起看的氛围接一句。\n"
-                "只输出 JSON 数组，不要任何解释文字：\n"
-                '[{"t": 0, "text": "……"}]\n'
-                "t 填 0 就行。"
-            )
+            if frame_urls:
+                tail = (
+                    f"\n这是{provider_label} 官方播放器里的在线陪看。你现在收到了用户授权分享的最新截图，"
+                    "可以直接根据截图里的画面、人物动作、表情、字幕或场景来回她一条弹幕。\n"
+                    "先回应她刚才这句话，也可以顺手接一下画面里的变化；不要说自己看不到。\n"
+                    "只输出 JSON 数组，不要任何解释文字：\n"
+                    '[{"t": 0, "text": "……"}]\n'
+                    "t 填 0 就行。"
+                )
+            else:
+                tail = (
+                    f"\n这是{provider_label} 官方播放器里的在线陪看。若这次没有拿到足够清楚的截图，"
+                    "就只接她刚才这句话，不要硬编画面细节，也不要编剧情。\n"
+                    "先回应她刚才这句话，可以围绕她的情绪、吐槽、反应和你们一起看的氛围接一句。\n"
+                    "只输出 JSON 数组，不要任何解释文字：\n"
+                    '[{"t": 0, "text": "……"}]\n'
+                    "t 填 0 就行。"
+                )
 
         ai_name, ai_persona = _persona()
         messages = build_reply_messages(
@@ -803,6 +870,7 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
             user_text=("\n".join(merged) if len(merged) > 1 else user_text),
             nearby_cues=nearby, recent_danmaku=recent, memories=memories,
             private_context=private_context, plot_context=plot_context, tail=tail,
+            frame_urls=frame_urls,
         )
         # 自己收 stream_ai：simple_ai_call 签名里没有 max_tokens，透不进去
         from ai_providers import CLI_STATUS_PREFIX, stream_ai
@@ -1256,6 +1324,7 @@ async def maybe_generate_scene_comment(video_id: str, session_id: str, now_sec: 
         model_key = model_key or get_cinema_model_key()
         if not model_has_vision(model_key):
             return []
+        note_screen_frame(session_id, frame_url, capture_mode=capture_mode)
 
         if nearby:
             # 有台词时按台词挑了时机，围着当前这一刻抽就够
@@ -1301,6 +1370,7 @@ async def maybe_generate_scene_comment(video_id: str, session_id: str, now_sec: 
             "kind": "scene",
             "text": parsed["comment"],
             "session_id": session_id,
+            "created_at": time.time(),
         }
         await insert_danmaku([row])
         _scene_history.setdefault(session_id, []).append(time.time())
@@ -1329,7 +1399,7 @@ async def maybe_generate_screen_comment(video_id: str, session_id: str, now_sec:
     now_ts = time.time()
     key = f"{video_id}:{session_id}:screen"
     inflight_at = _scene_inflight.get(key)
-    if inflight_at and now_ts - inflight_at < SCENE_INFLIGHT_TTL_SEC:
+    if inflight_at and now_ts - inflight_at < SCENE_COMMENT_INFLIGHT_TTL_SEC:
         return []
     if _scene_last_look.get(key, 0.0) and now_ts - _scene_last_look[key] < SCENE_LOOK_INTERVAL_SEC:
         return []
@@ -1393,6 +1463,7 @@ async def maybe_generate_screen_comment(video_id: str, session_id: str, now_sec:
             "kind": "scene",
             "text": parsed["comment"],
             "session_id": session_id,
+            "created_at": time.time(),
         }
         await insert_danmaku([row])
         _scene_history.setdefault(session_id, []).append(time.time())

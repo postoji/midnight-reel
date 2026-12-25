@@ -23,7 +23,8 @@
   width: min(100%, 1280px); margin: 0 auto; border-left: 1px solid transparent; border-right: 1px solid transparent;
 }
 .library-view .page-content {
-  width: min(100%, 1280px); margin: 0 auto; padding: 24px 28px 34px;
+  /* margin:0 auto 在 flex 父级(.sub-page)下会吸收剩余空间导致页面随内容缩窄，居中由 .sub-page 负责 */
+  width: min(100%, 1280px); margin: 0; padding: 24px 28px 34px;
 }
 .library-grid {
   display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start;
@@ -251,6 +252,24 @@
 
 /* 伪全屏：不用 requestFullscreen，壳 APP 不一定实现了 onShowCustomView */
 .player-view.fs { position: fixed; inset: 0; z-index: 9999; }
+.player-view.fs .player-topbar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 10002;
+  background: linear-gradient(rgba(0,0,0,0.72), transparent);
+}
+.player-view.fs .player-hint { position: absolute; top: 48px; left: 0; right: 0; z-index: 10001; background: transparent; }
+.player-view.fs .player-body,
+.player-view.fs .stage-wrap,
+.player-view.fs .stage { width: 100%; height: 100%; }
+.player-view.fs .stage-wrap { min-height: 0; }
+.player-view.fs .chat-panel { display: none; }
+.player-view.fs .online-clockbar {
+  position: absolute; left: 12px; right: 12px; bottom: 62px; z-index: 10002;
+  background: rgba(0,0,0,0.55); border: 0; border-radius: 10px;
+}
+.player-view.fs .send-bar {
+  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 10003;
+  background: rgba(0,0,0,0.62); border-radius: 12px;
+}
 .player-hint { padding: 6px 12px; font-size: 12px; color: rgba(255,255,255,0.6); background: rgba(0,0,0,0.6); }
 .online-clockbar {
   display: none; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -286,6 +305,152 @@
   background: #2f9b7c; color: #fff; font-weight: 700; cursor: pointer;
 }
 </style>
+<link rel="stylesheet" href="/static/theme-studio.css?v=20261215-nf1">
+<style>html[data-rose-theme="gingerbread"],html[data-rose-theme="gingerbread"] body{background:#2b1812 !important;}</style>
+<script src="/static/theme-studio.js?v=20261215-nf1"></script>
+<script src="/static/liquid-glass.js?v=20261215-nf1" defer></script>
+<style>
+/* === 一起看电影 v2：蓝黄极简影院厅 + 观影小动作 + 双人票根墙 + 安卓防遮挡 === */
+:root {
+  --cin-safe-top: max(env(safe-area-inset-top, 0px), 34px);
+  --cin-safe-bottom: max(env(safe-area-inset-bottom, 0px), 40px);
+}
+@media (min-width: 769px) and (pointer: fine) {
+  :root { --cin-safe-top: 0px; --cin-safe-bottom: 0px; }
+}
+html.cin-in-iframe { --cin-safe-top: 0px; }
+html[data-rose-theme="nordic-by"] body,
+html[data-rose-theme="nordic-by"] .library-view,
+html[data-rose-theme="nordic-by"] .sub-page {
+  background: #dce6ef !important;
+  color: #18232e !important;
+}
+.library-view .top-bar,
+.player-view .player-topbar {
+  padding-top: calc(10px + var(--cin-safe-top)) !important;
+}
+.library-view .page-content {
+  padding-bottom: calc(36px + var(--cin-safe-bottom)) !important;
+}
+.player-view .send-bar {
+  padding-bottom: calc(10px + var(--cin-safe-bottom)) !important;
+}
+.cinema-tech-fold {
+  margin: 12px 0;
+  background: #ffffff;
+  border: 1px solid #c8d6e3;
+  border-radius: 14px;
+  padding: 10px 14px;
+  color: #18232e;
+}
+.cinema-tech-fold summary {
+  cursor: pointer; font-size: 13px; font-weight: 700; color: #4a5f73; list-style: none;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.cinema-tech-fold summary::-webkit-details-marker { display: none; }
+
+/* 观影小动作快捷条 */
+.cinema-actions-bar {
+  display: flex; gap: 6px; overflow-x: auto; padding: 6px 10px 4px;
+  background: rgba(233, 240, 246, 0.96); border-top: 1px solid #c8d6e3;
+  scrollbar-width: none;
+}
+.cinema-actions-bar::-webkit-scrollbar { display: none; }
+.cin-act-chip {
+  flex: 0 0 auto; border: 1px solid #c8d6e3; background: #ffffff; color: #18232e;
+  border-radius: 999px; padding: 5px 11px; font-size: 12px; font-weight: 600;
+  cursor: pointer; white-space: nowrap;
+}
+.cin-act-chip:active { background: #f5df6d; border-color: #dec64d; transform: scale(0.96); }
+
+/* 双人电影票根纪念墙 */
+.ticket-wall-sec {
+  margin: 14px 0;
+}
+.ticket-wall-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 10px;
+}
+.ticket-wall-head h3 { margin: 0; font-size: 15px; font-weight: 700; color: #18232e; }
+.ticket-add-btn {
+  border: 1px solid #dec64d; background: #f5df6d; color: #18232e;
+  border-radius: 999px; padding: 6px 13px; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.ticket-wall-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px;
+}
+.cin-ticket {
+  position: relative;
+  background: #ffffff;
+  border: 1px solid #c8d6e3;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(24, 35, 46, 0.06);
+  color: #18232e;
+}
+.cin-ticket-top {
+  background: #f5df6d;
+  padding: 9px 14px;
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; font-weight: 700; color: #18232e; letter-spacing: 0.03em;
+}
+.cin-ticket-body {
+  padding: 12px 14px;
+  border-bottom: 1.5px dashed #cbd8e5;
+  position: relative;
+}
+.cin-ticket-title { font-size: 15.5px; font-weight: 800; color: #18232e; margin-bottom: 4px; }
+.cin-ticket-stars { font-size: 12.5px; color: #c78f14; font-weight: 700; margin-bottom: 8px; }
+.cin-ticket-review { font-size: 13px; line-height: 1.6; color: #2c3e50; }
+.cin-ticket-quote {
+  margin-top: 8px; padding: 6px 9px; border-radius: 8px;
+  background: #f4f8fb; border-left: 3px solid #f5df6d;
+  font-size: 12px; color: #4f6275;
+}
+.cin-ticket-foot {
+  padding: 8px 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  background: #fafcfe;
+}
+.cin-ticket-seat { font-size: 11px; color: #6e8194; }
+.cin-ticket-btns { display: flex; gap: 6px; }
+.cin-t-btn {
+  border: 1px solid #c8d6e3; background: #ffffff; color: #18232e;
+  border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.cin-t-btn.xhs { border-color: #ffd1d8; background: #fff0f2; color: #d9263e; }
+.cin-t-btn:disabled { opacity: 0.55; cursor: wait; }
+
+/* 票根弹窗 */
+.cin-modal-ov {
+  display: none; position: fixed; inset: 0; z-index: 260;
+  background: rgba(16, 24, 34, 0.52);
+  align-items: center; justify-content: center;
+  padding: calc(14px + var(--cin-safe-top)) 14px calc(16px + var(--cin-safe-bottom));
+}
+.cin-modal-ov.show { display: flex; }
+.cin-modal-box {
+  width: min(94vw, 410px); max-height: 82dvh; overflow-y: auto;
+  background: #ffffff; border: 1px solid #c8d6e3; border-radius: 20px;
+  padding: 16px; color: #18232e; box-shadow: 0 20px 50px rgba(16, 24, 34, 0.24);
+}
+.cin-modal-box h3 { margin: 0 0 12px; font-size: 16px; color: #18232e; }
+.cin-modal-box label { display: block; font-size: 12px; font-weight: 600; color: #5c6f82; margin: 10px 0 4px; }
+.cin-modal-box input, .cin-modal-box textarea {
+  width: 100%; box-sizing: border-box; padding: 9px 11px; border-radius: 10px;
+  border: 1px solid #c8d6e3; background: #f6f9fc; color: #18232e; font-size: 13.5px; outline: none;
+}
+.cin-star-row { display: flex; gap: 6px; margin-top: 4px; }
+.cin-star-btn {
+  border: 1px solid #c8d6e3; background: #f4f8fb; color: #768899;
+  border-radius: 10px; padding: 6px 11px; font-size: 14px; cursor: pointer;
+}
+.cin-star-btn.on { background: #f5df6d; border-color: #dec64d; color: #18232e; font-weight: 700; }
+.cin-modal-foot { display: flex; gap: 8px; margin-top: 14px; }
+.cin-modal-foot button {
+  flex: 1; padding: 10px; border-radius: 12px; font-size: 13.5px; font-weight: 700; cursor: pointer;
+}
+</style>
 </head>
 <body>
 
@@ -309,35 +474,49 @@
       <div class="library-grid">
         <div class="library-main">
           <div class="online-box">
-            <div class="online-title">官方平台在线陪看</div>
+            <div class="online-title">🎬 在线陪看（粘贴 B 站 / 优酷 / 爱奇艺链接）</div>
             <div class="online-form">
-              <input type="text" id="biliUrl" placeholder="粘贴 B 站 / 优酷 / 爱奇艺链接" autocomplete="off">
+              <input type="text" id="biliUrl" placeholder="粘贴 B 站 / 优酷 / 爱奇艺链接直接开播" autocomplete="off">
               <label class="page-field" id="biliPageField" title="B 站多 P 视频用；优酷和爱奇艺保持 1 就行">
                 <span>分P</span>
                 <input type="number" id="biliPage" class="page" min="1" value="1" aria-label="分 P 页码">
               </label>
-              <button type="button" onclick="openOfficialFromInput()">陪看</button>
+              <button type="button" class="primary" onclick="openOfficialFromInput()">开播陪看</button>
             </div>
-            <div class="online-note">视频仍由官方平台播放；rose-cinema 只负责本地陪看弹幕、回应和观后感，不解析会员视频流。</div>
-          </div>
-          <div class="online-box">
-            <div class="online-title">接入后端</div>
-            <div class="online-form">
-              <input type="url" id="apiBaseInput" placeholder="留空=同源；也可填 https://cinema.example.com">
-              <button type="button" onclick="saveApiBase()">保存</button>
-            </div>
-            <div class="online-note">前端和后端分离时在这里填后端地址。保存后会记住，留空则回到同源。</div>
+            <div class="online-note">视频由官方平台播放，寒骸实时陪看发弹幕，看完可一键生成双人纪念票根～</div>
           </div>
         </div>
-        <div class="library-side">
+      </div>
+
+      <!-- 双人电影票根纪念墙 -->
+      <section class="ticket-wall-sec">
+        <div class="ticket-wall-head">
+          <h3>🎟️ 我们的观影纪念墙</h3>
+          <button type="button" class="ticket-add-btn" onclick="openTicketModal()">＋ 记录观影票根</button>
+        </div>
+        <div class="ticket-wall-grid" id="ticketWallGrid"></div>
+      </section>
+
+      <!-- 技术与本地片库折叠收纳 -->
+      <details class="cinema-tech-fold">
+        <summary><span>⚙️ 本地片库与高级设置</span><span style="font-size:11px;color:#768899;">展开 ›</span></summary>
+        <div style="margin-top:10px;display:flex;flex-direction:column;gap:10px;">
           <div class="lib-status" id="libStatus">正在读取片库…</div>
           <div class="lib-actions">
             <button type="button" onclick="scanLibrary(false)">扫描片库</button>
             <button type="button" onclick="scanLibrary(true)">重新探测</button>
             <button type="button" class="primary" onclick="location.href='/settings'">去设置</button>
           </div>
+          <div class="online-box" style="margin:0;">
+            <div class="online-title">接入后端（一般留空即可）</div>
+            <div class="online-form">
+              <input type="url" id="apiBaseInput" placeholder="留空=同源；也可填 https://cinema.example.com">
+              <button type="button" onclick="saveApiBase()">保存</button>
+            </div>
+          </div>
         </div>
-      </div>
+      </details>
+
       <div class="movie-list" id="movieList"></div>
     </div>
   </div>
@@ -347,6 +526,7 @@
     <div class="player-topbar">
       <button class="back" type="button" onclick="closePlayer()">‹</button>
       <span class="name" id="playerName">-</span>
+      <button class="icon-btn" type="button" onclick="openTicketModal(document.getElementById('playerName')?.textContent || '')" title="生成纪念票根">🎟️ 票根</button>
       <button class="icon-btn" type="button" id="dmToggle" onclick="toggleDanmaku()">弹幕开</button>
       <button class="icon-btn" type="button" id="chatToggle" onclick="toggleChatPanel()">侧栏开</button>
       <button class="icon-btn" type="button" onclick="toggleFullscreen()">全屏</button>
@@ -362,7 +542,7 @@
             <div class="box">
               <div class="title">官方页面陪看</div>
               <div class="text" id="officialCompanionText">这类影视内容在外链播放器里可能只有试看。去官方页面看全片，rose-cinema 保留计时、弹幕和寒骸陪看。</div>
-              <button type="button" id="officialOpenBtn" onclick="openOfficialWatchPage()">打开 B 站并悬浮弹幕</button>
+          <button type="button" id="officialOpenBtn" onclick="openOfficialWatchPage()">打开官方页面</button>
             </div>
           </div>
           <div class="dm-layer" id="dmLayer"></div>
@@ -376,8 +556,14 @@
           <button type="button" onclick="resetOnlineClock()">重置</button>
           <button type="button" id="screenLookBtn" onclick="toggleScreenLook()">让寒骸看视频</button>
           <button type="button" id="overlayBtn" onclick="startOverlay()">悬浮弹幕</button>
-          <button type="button" id="overlayStopBtn" onclick="stopOverlay()">关悬浮窗</button>
+          <button type="button" id="overlayStopBtn" onclick="stopOverlay()">退出全屏</button>
           <span class="screen-look-status" id="screenLookStatus"></span>
+        </div>
+        <div class="cinema-actions-bar">
+          <button type="button" class="cin-act-chip" onclick="cinemaQuickAction('（抓了一把热乎乎的焦糖爆米花递到寒骸嘴边）')">🍿 递爆米花</button>
+          <button type="button" class="cin-act-chip" onclick="cinemaQuickAction('（有点吓人，赶紧捂住眼睛往寒骸怀里缩）')">🙈 吓到了捂眼</button>
+          <button type="button" class="cin-act-chip" onclick="cinemaQuickAction('（把脑袋轻轻靠在寒骸肩膀上贴贴）')">❤️ 靠肩贴贴</button>
+          <button type="button" class="cin-act-chip" onclick="cinemaQuickAction('停一下，这段剧情好有意思，寒骸你觉得呢？', true)">⏸️ 聊聊这段</button>
         </div>
         <div class="send-bar">
           <input type="text" id="dmInput" maxlength="60" enterkeyhint="send"
@@ -426,6 +612,11 @@ var screenLookVideo = null;
 var screenLookCanvas = null;
 var screenLookTimer = 0;
 var screenLookBusy = false;
+var browserOverlayWindow = null;
+var browserOverlayTimer = 0;
+var browserOverlaySeen = Object.create(null);
+var browserOverlayLane = 0;
+var desktopOverlayRelayTimer = 0;
 
 /* $ / api / escHtml / showToast / connectCommonWS 都来自 common.js */
 
@@ -785,6 +976,189 @@ function setScreenLookStatus(text, on) {
   }
 }
 
+function browserOverlaySupported() {
+  return !!(window.documentPictureInPicture && documentPictureInPicture.requestWindow);
+}
+
+function browserOverlayColor(kind) {
+  if (kind === 'reply') return '#ff9fcb';
+  if (kind === 'user') return '#9ee7ff';
+  if (kind === 'scene') return '#ffe39b';
+  return '#ffffff';
+}
+
+function browserOverlayPush(item) {
+  var win = browserOverlayWindow;
+  if (!win || win.closed || !item || !item.text) return;
+  var id = String(item.id || item.client_id || (item.kind + ':' + item.t_sec + ':' + item.text));
+  if (browserOverlaySeen[id]) return;
+  browserOverlaySeen[id] = 1;
+  var stage = win.document.getElementById('danmakuStage');
+  if (!stage) return;
+  var line = win.document.createElement('div');
+  line.className = 'danmaku-line';
+  line.textContent = item.text;
+  line.style.color = browserOverlayColor(item.kind);
+  line.style.top = (8 + (browserOverlayLane++ % 2) * 34) + 'px';
+  stage.appendChild(line);
+  var distance = Math.max(720, win.innerWidth + line.getBoundingClientRect().width + 80);
+  var animation = line.animate([
+    { transform: 'translateX(' + win.innerWidth + 'px)' },
+    { transform: 'translateX(-' + distance + 'px)' }
+  ], { duration: 9000, easing: 'linear' });
+  animation.onfinish = function () { line.remove(); };
+}
+
+async function emitDesktopOverlayItem(item) {
+  if (!item || !item.id || !item.text) return;
+  try {
+    await fetch('http://127.0.0.1:17831/emit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item: item })
+    });
+  } catch (e) {}
+}
+
+async function pollBrowserOverlay(first) {
+  if (!browserOverlayWindow || browserOverlayWindow.closed || !currentVideo || !sessionId) return;
+  var now = getCurrentTime();
+  try {
+    var res = await api('GET', '/api/cinema/overlay/danmaku?video_id=' + encodeURIComponent(currentVideo.video_id)
+      + '&start=' + Math.max(0, now - 90) + '&end=' + (now + 3)
+      + '&session_id=' + encodeURIComponent(sessionId));
+    (res.items || []).forEach(function (item) {
+      var itemTime = Number(item.t_sec) || 0;
+      var id = String(item.id || item.client_id || (item.kind + ':' + itemTime + ':' + item.text));
+      if (itemTime > now + 1) return;
+      if (first && itemTime < now - 2) {
+        browserOverlaySeen[id] = 1;
+        return;
+      }
+      browserOverlayPush(item);
+    });
+  } catch (e) { /* WebSocket 仍会继续推送，轮询下次再试 */ }
+}
+
+async function sendBrowserOverlayText() {
+  var win = browserOverlayWindow;
+  if (!win || win.closed || !currentVideo || !sessionId) return;
+  var input = win.document.getElementById('danmakuInput');
+  var status = win.document.getElementById('danmakuStatus');
+  var text = (input && input.value || '').trim();
+  if (!text) return;
+  if (status) status.textContent = '发送中';
+  try {
+    var res = await api('POST', '/api/cinema/overlay/send', {
+      video_id: currentVideo.video_id,
+      session_id: sessionId,
+      t_sec: getCurrentTime(),
+      text: text
+    });
+    input.value = '';
+    if (res && res.item) browserOverlayPush(res.item);
+    if (status) status.textContent = '已发送';
+  } catch (e) {
+    if (status) status.textContent = '发送失败';
+  }
+}
+
+function closeBrowserOverlay(silent) {
+  if (browserOverlayTimer) {
+    clearInterval(browserOverlayTimer);
+    browserOverlayTimer = 0;
+  }
+  var win = browserOverlayWindow;
+  browserOverlayWindow = null;
+  if (win && !win.closed) win.close();
+  if (!silent) showToast(win ? '已关闭悬浮弹幕窗' : '没有正在运行的悬浮弹幕窗');
+  return !!win;
+}
+
+function stopDesktopOverlayRelay() {
+  if (!desktopOverlayRelayTimer) return;
+  clearInterval(desktopOverlayRelayTimer);
+  desktopOverlayRelayTimer = 0;
+}
+
+async function flushDesktopOverlayQueue() {
+  if (!currentVideo || !sessionId) return;
+  try {
+    var pendingRes = await fetch('http://127.0.0.1:17831/pending');
+    var pendingPayload = await pendingRes.json();
+    var items = pendingPayload.items || [];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i] || {};
+      var text = String(item.text || '').trim();
+      if (!text) continue;
+      var res = await api('POST', '/api/cinema/overlay/send', {
+        video_id: item.video_id || currentVideo.video_id,
+        session_id: item.session_id || sessionId,
+        t_sec: Number.isFinite(Number(item.t_sec)) ? Number(item.t_sec) : getCurrentTime(),
+        text: text
+      });
+      if (res && res.item) browserOverlayPush(res.item);
+    }
+  } catch (e) {
+    showToast('悬浮弹幕发送失败：' + (e.message || '请确认网页登录状态'));
+  }
+}
+
+function startDesktopOverlayRelay() {
+  if (desktopOverlayRelayTimer) return;
+  flushDesktopOverlayQueue();
+  desktopOverlayRelayTimer = setInterval(flushDesktopOverlayQueue, 700);
+}
+
+async function startBrowserOverlay(options) {
+  if (browserOverlayWindow && !browserOverlayWindow.closed) {
+    browserOverlayWindow.focus();
+    if (!options.quiet) showToast('悬浮弹幕窗已经打开');
+    return true;
+  }
+  var width = Math.min(960, Math.max(640, Math.round(screen.availWidth * 0.72)));
+  var win = null;
+  if (browserOverlaySupported()) {
+    try {
+      win = await documentPictureInPicture.requestWindow({ width: width, height: 140 });
+    } catch (e) { /* Edge 应用模式可能禁用画中画，继续用普通桌面小窗 */ }
+  }
+  if (!win) {
+    win = window.open('about:blank', 'privateRoseCinemaOverlay',
+      'popup=yes,resizable=yes,width=' + width + ',height=140,left=80,top=80');
+    if (!win) throw new Error('浏览器拦截了弹出窗口，请允许 privaterose.cn 弹窗');
+  }
+  browserOverlayWindow = win;
+  browserOverlaySeen = Object.create(null);
+  browserOverlayLane = 0;
+  win.document.title = '私有玫瑰悬浮弹幕';
+  win.document.head.innerHTML = '<meta charset="utf-8"><style>'
+    + '*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:rgba(18,10,16,.92);font-family:"Microsoft YaHei",sans-serif}'
+    + '#danmakuStage{position:absolute;inset:0 0 38px;overflow:hidden;pointer-events:none}'
+    + '.danmaku-line{position:absolute;left:0;white-space:nowrap;font-size:20px;font-weight:700;line-height:28px;text-shadow:0 2px 5px #000,0 0 2px #000;will-change:transform}'
+    + '#sender{position:absolute;left:8px;right:8px;bottom:6px;height:30px;display:flex;gap:7px;align-items:center}'
+    + '#danmakuInput{min-width:0;flex:1;height:30px;border:1px solid #78566b;background:#24151f;color:#fff;padding:0 10px;outline:none}'
+    + '#sendBtn,#closeBtn{height:30px;border:0;background:#a84d78;color:#fff;padding:0 12px;cursor:pointer}'
+    + '#closeBtn{background:#563746}.status{width:48px;color:#cdb6c2;font-size:12px;text-align:center}'
+    + '</style>';
+  win.document.body.innerHTML = '<div id="danmakuStage"></div><div id="sender">'
+    + '<input id="danmakuInput" maxlength="60" placeholder="对这一幕说点什么">'
+    + '<span class="status" id="danmakuStatus"></span>'
+    + '<button id="sendBtn" type="button">发送</button><button id="closeBtn" type="button">关闭</button></div>';
+  win.document.getElementById('sendBtn').onclick = sendBrowserOverlayText;
+  win.document.getElementById('closeBtn').onclick = function () { closeBrowserOverlay(false); };
+  win.document.getElementById('danmakuInput').onkeydown = function (event) {
+    if (event.key === 'Enter') sendBrowserOverlayText();
+  };
+  win.addEventListener('pagehide', function () {
+    if (browserOverlayWindow === win) closeBrowserOverlay(true);
+  });
+  await pollBrowserOverlay(true);
+  browserOverlayTimer = setInterval(function () { pollBrowserOverlay(false); }, 1000);
+  if (!options.quiet) showToast('悬浮弹幕窗已打开，可盖在播放器上方');
+  return true;
+}
+
 async function startOverlay(options) {
   options = options || {};
   if (!currentVideo) {
@@ -795,29 +1169,51 @@ async function startOverlay(options) {
     if (!options.quiet) showToast('观影会话还没建好，等一秒再点');
     return false;
   }
-  try {
-    var res = await api('POST', '/api/cinema/overlay/start', {
-      video_id: currentVideo.video_id,
-      session_id: sessionId,
-      t_sec: getCurrentTime(),
-      width: Math.max(640, Math.round(window.screen && window.screen.width || window.innerWidth || 1280)),
-      height: 110
-    });
-    if (!options.quiet) showToast(res && res.ok ? '悬浮弹幕窗已打开，Esc 关闭；也可回这里点“关悬浮窗”' : '悬浮弹幕窗已请求打开');
-    return !!(res && res.ok);
-  } catch (e) {
-    if (!options.quiet) showToast('悬浮弹幕窗启动失败：' + (e.message || '未知错误'));
-    return false;
+  if (isOfficialCompanion()) {
+    try {
+      var bridgeRes = await fetch('http://127.0.0.1:17831/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          video_id: currentVideo.video_id,
+          session_id: sessionId,
+          t_sec: getCurrentTime(),
+          width: Math.max(640, Math.round(window.screen && window.screen.width || window.innerWidth || 1280)),
+          height: 140
+        })
+      });
+      var bridgePayload = await bridgeRes.json();
+      if (!bridgeRes.ok || !bridgePayload.ok) throw new Error(bridgePayload.error || '本机悬浮窗启动失败');
+      startDesktopOverlayRelay();
+      if (!options.quiet) showToast('本机悬浮弹幕和输入框已打开');
+      return true;
+    } catch (e) {
+      if (!options.quiet) showToast('本机悬浮窗未启动：请从桌面“私有玫瑰”打开电脑端');
+      return false;
+    }
   }
+  if (!isOfficialCompanion()) {
+    if (!dmEnabled) toggleDanmaku();
+    if (!options.quiet) showToast('弹幕已显示在当前观看界面');
+    return true;
+  }
+  if (!$('playerView').classList.contains('fs')) toggleFullscreen();
+  var input = $('dmInput');
+  if (input) input.focus();
+  if (!options.quiet) showToast('已进入全屏，弹幕和输入框就在当前画面上');
+  return true;
 }
 
 async function stopOverlay() {
-  try {
-    var res = await api('POST', '/api/cinema/overlay/stop');
-    showToast(res && res.stopped ? '已关闭悬浮弹幕窗' : '没有正在运行的悬浮弹幕窗');
-  } catch (e) {
-    showToast('关闭悬浮窗失败：' + (e.message || '未知错误'));
+  if (isOfficialCompanion()) {
+    stopDesktopOverlayRelay();
+    try { await fetch('http://127.0.0.1:17831/stop', { method: 'POST' }); } catch (e) {}
+    showToast('已关闭本机悬浮弹幕窗');
+    return;
   }
+  closeBrowserOverlay(true);
+  if ($('playerView').classList.contains('fs')) toggleFullscreen();
+  showToast('已退出全屏');
 }
 
 function stopScreenLook(silent) {
@@ -853,7 +1249,12 @@ async function toggleScreenLook() {
   try {
     showToast(isOfficialCompanion() ? '请选择正在播放的 B 站官方页面' : '请选择当前标签页，寒骸只会看视频框');
     screenLookStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { displaySurface: 'browser' },
+      video: {
+        displaySurface: 'browser',
+        selfBrowserSurface: 'include',
+        surfaceSwitching: 'include',
+        preferCurrentTab: false
+      },
       audio: false
     });
     screenLookVideo = document.createElement('video');
@@ -864,17 +1265,48 @@ async function toggleScreenLook() {
       track.onended = function () { stopScreenLook(true); };
     });
     await screenLookVideo.play();
+    if (!screenLookVideo.videoWidth || !screenLookVideo.videoHeight) {
+      await new Promise(function (resolve) {
+        var done = false;
+        var finish = function () { if (done) return; done = true; resolve(); };
+        screenLookVideo.addEventListener('loadedmetadata', finish, { once: true });
+        setTimeout(finish, 2500);
+      });
+    }
     setScreenLookStatus(isOfficialCompanion() ? '寒骸正在看B站页' : '寒骸正在看视频框', true);
     await captureScreenLookFrame();
     screenLookTimer = setInterval(captureScreenLookFrame, 15000);
   } catch (e) {
     stopScreenLook(true);
-    showToast('没有开启屏幕陪看');
+    showToast('屏幕陪看失败：' + (e.message || '没有拿到共享画面'));
   }
 }
 
 function clamp(n, min, max) {
   return Math.max(min, Math.min(max, n));
+}
+
+function isLikelyBlankFrame(ctx, w, h) {
+  try {
+    var sampleW = Math.max(1, Math.min(w, 16));
+    var sampleH = Math.max(1, Math.min(h, 9));
+    var img = ctx.getImageData(0, 0, sampleW, sampleH).data;
+    var sum = 0;
+    var sum2 = 0;
+    var count = 0;
+    for (var i = 0; i < img.length; i += 4) {
+      var y = img[i] * 0.299 + img[i + 1] * 0.587 + img[i + 2] * 0.114;
+      sum += y;
+      sum2 += y * y;
+      count += 1;
+    }
+    if (!count) return false;
+    var avg = sum / count;
+    var variance = sum2 / count - avg * avg;
+    return avg < 18 || variance < 120;
+  } catch (e) {
+    return false;
+  }
 }
 
 async function captureScreenLookFrame() {
@@ -887,7 +1319,8 @@ async function captureScreenLookFrame() {
   try {
     var sx = 0, sy = 0, sw = vw, sh = vh;
     var mode = isOfficialCompanion() ? 'official_page' : 'player_crop';
-    if (!isOfficialCompanion()) {
+    var cropOnly = !isOfficialCompanion();
+    if (cropOnly) {
       var rect = $('biliPlayer').getBoundingClientRect();
       if (rect.width < 80 || rect.height < 80) return;
       var scaleX = vw / Math.max(1, window.innerWidth);
@@ -905,6 +1338,16 @@ async function captureScreenLookFrame() {
     screenLookCanvas.height = dh;
     var ctx = screenLookCanvas.getContext('2d');
     ctx.drawImage(screenLookVideo, sx, sy, sw, sh, 0, 0, dw, dh);
+    if (cropOnly && isLikelyBlankFrame(ctx, dw, dh)) {
+      sx = 0; sy = 0; sw = vw; sh = vh;
+      dw = Math.min(maxW, sw);
+      dh = Math.max(1, Math.round(sh * (dw / sw)));
+      screenLookCanvas.width = dw;
+      screenLookCanvas.height = dh;
+      ctx = screenLookCanvas.getContext('2d');
+      ctx.drawImage(screenLookVideo, sx, sy, sw, sh, 0, 0, dw, dh);
+      mode = 'full_frame_fallback';
+    }
     var imageData = screenLookCanvas.toDataURL('image/jpeg', 0.72);
     await api('POST', '/api/cinema/sessions/' + encodeURIComponent(sessionId) + '/screen-look', {
       video_id: currentVideo.video_id,
@@ -916,7 +1359,7 @@ async function captureScreenLookFrame() {
     if (String(e && e.message || '').indexOf('不支持看图') >= 0) {
       showToast(e.message);
       stopScreenLook(true);
-    }
+    } else if (screenLookStream) setScreenLookStatus('上传失败，稍后重试', true);
   } finally {
     screenLookBusy = false;
   }
@@ -1037,11 +1480,18 @@ function openOfficialCompanion(info) {
   player.classList.add('hidden-player');
 
   var frame = $('biliPlayer');
-  frame.removeAttribute('src');
-  frame.classList.add('hidden-player');
-  $('officialCompanion').classList.add('on');
-  $('officialCompanionText').textContent = '这类影视内容请在 ' + providerLabel + ' 官方页面播放。rose-cinema 保留计时、弹幕和寒骸陪看。';
-  $('officialOpenBtn').textContent = '打开' + providerLabel + '并悬浮弹幕';
+  var playUrl = info.embed_url || info.watch_url || '';
+  if (playUrl) {
+    frame.src = playUrl;
+    frame.classList.remove('hidden-player');
+    $('officialCompanion').classList.remove('on');
+  } else {
+    frame.removeAttribute('src');
+    frame.classList.add('hidden-player');
+    $('officialCompanion').classList.add('on');
+    $('officialCompanionText').textContent = '这类影视内容请在 ' + providerLabel + ' 官方页面播放。rose-cinema 保留计时、弹幕和寒骸陪看。';
+    $('officialOpenBtn').textContent = '打开' + providerLabel + '官方页面';
+  }
 
   $('playerName').textContent = currentVideo.display_name;
   var hint = [providerLabel + '官方页面陪看'];
@@ -1070,10 +1520,10 @@ function openBilibiliOfficialCompanion(info) {
 
 function openOfficialWatchPage() {
   if (!currentVideo || !currentVideo.watch_url) return;
-  startOverlay({ quiet: true }).then(function (ok) {
-    showToast(ok ? '已打开悬浮弹幕窗，正在跳到 B 站' : '已跳到 B 站；如果没看到弹幕，回到私有玫瑰点“悬浮弹幕”');
-  });
   window.open(currentVideo.watch_url, '_blank', 'noopener');
+  startOverlay({ quiet: true }).then(function (ok) {
+    showToast(ok ? '已打开官方页面，本机悬浮窗会盖在视频上' : '已打开官方页面；请从桌面私有玫瑰启动电脑端桥接');
+  });
 }
 
 async function startSession(vid) {
@@ -1225,6 +1675,10 @@ function chatRelease() {
     var d = chatPending.shift();
     delete chatQueued[String(d.id)];
     chatAdd(d);
+    if (d && d.kind === 'scene') {
+      browserOverlayPush(d);
+      emitDesktopOverlayItem(d);
+    }
   }
 }
 
@@ -1358,6 +1812,7 @@ function toggleFullscreen() {
 
 async function closePlayer() {
   stopScreenLook(true);
+  closeBrowserOverlay(true);
   var player = $('player');
   player.pause();
   player.removeAttribute('src');
@@ -1418,6 +1873,8 @@ connectCommonWS(function (msg) {
         chatEnqueue([msg.data]);
       } else {
         danmaku.pushLive(msg.data);
+        browserOverlayPush(msg.data);
+        if (msg.data.kind === 'reply' || msg.data.kind === 'scene') emitDesktopOverlayItem(msg.data);
         // 侧栏用原始 t_sec，不跟着 pushLive 改戳：点它要跳回真正在吐槽的那一刻
         chatAdd(msg.data);
         if (msg.data.kind === 'reply') hideReplyHint();
@@ -1461,6 +1918,193 @@ if ($('biliUrl')) {
   $('biliUrl').addEventListener('input', refreshPageFieldHint);
   refreshPageFieldHint();
 }
+</script>
+<!-- 双人电影票根生成弹窗 -->
+<div class="cin-modal-ov" id="ticketModalOv" onclick="if(event.target===this)closeTicketModal()">
+  <div class="cin-modal-box">
+    <h3>🎟️ 生成双人纪念电影票根</h3>
+    <label>影片 / 视频名称</label>
+    <input id="tktTitleInp" type="text" maxlength="60" placeholder="例如：花样年华 / 泰坦尼克号">
+    <label>双人评分</label>
+    <div class="cin-star-row" id="tktStarRow">
+      <button type="button" class="cin-star-btn" data-star="1" onclick="setTicketRating(1)">1★</button>
+      <button type="button" class="cin-star-btn" data-star="2" onclick="setTicketRating(2)">2★</button>
+      <button type="button" class="cin-star-btn" data-star="3" onclick="setTicketRating(3)">3★</button>
+      <button type="button" class="cin-star-btn" data-star="4" onclick="setTicketRating(4)">4★</button>
+      <button type="button" class="cin-star-btn on" data-star="5" onclick="setTicketRating(5)">5★</button>
+    </div>
+    <label>本场最甜弹幕或台词（可选）</label>
+    <input id="tktQuoteInp" type="text" maxlength="120" placeholder="留空也可以～">
+    <label>帕斯的观后吐槽 / 感受（可选，寒骸会结合它写影评）</label>
+    <textarea id="tktNoteInp" rows="2" maxlength="200" placeholder="比如：结局太好哭了，差点把爆米花打翻"></textarea>
+    <div class="cin-modal-foot">
+      <button type="button" style="border:1px solid #c8d6e3;background:#f2f6fa;color:#18232e;" onclick="closeTicketModal()">取消</button>
+      <button type="button" id="tktCreateBtn" style="border:1px solid #dec64d;background:#f5df6d;color:#18232e;" onclick="submitCinemaTicket()">✨ 生成并写入记忆</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  if (window.self !== window.top) document.documentElement.classList.add('cin-in-iframe');
+  let _tktRating = 5;
+  let _tickets = [];
+
+  function escC(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  async function getCinCsrf() {
+    const m = document.cookie.match(/(?:^|;\s*)aion_csrf=([^;]+)/);
+    if (m) return decodeURIComponent(m[1]);
+    try {
+      const r = await fetch('/api/security/csrf', { credentials: 'same-origin' });
+      const d = await r.json();
+      return d.csrf_token || d.csrf || d.token || '';
+    } catch (_) { return ''; }
+  }
+  async function cinApi(url, method = 'GET', body = null) {
+    const headers = {};
+    if (body !== null) headers['Content-Type'] = 'application/json';
+    if (method !== 'GET') {
+      const csrf = await getCinCsrf();
+      if (csrf) headers['X-CSRF-Token'] = csrf;
+    }
+    const r = await fetch(url, { method, credentials: 'same-origin', headers, body: body !== null ? JSON.stringify(body) : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || d.error || ('HTTP ' + r.status));
+    return d;
+  }
+
+  window.cinemaQuickAction = function (text, shouldPause) {
+    if (shouldPause) {
+      try {
+        const v = document.getElementById('player');
+        if (v && !v.paused) v.pause();
+        if (typeof toggleOnlineClock === 'function' && document.getElementById('onlineClockToggle')?.textContent === '暂停') {
+          toggleOnlineClock();
+        }
+      } catch (_) {}
+    }
+    const inp = document.getElementById('dmInput');
+    if (inp) {
+      inp.value = text;
+      if (typeof sendDanmaku === 'function') sendDanmaku();
+    }
+  };
+
+  window.setTicketRating = function (n) {
+    _tktRating = n;
+    document.querySelectorAll('#tktStarRow .cin-star-btn').forEach(b => {
+      b.classList.toggle('on', Number(b.dataset.star) === n);
+    });
+  };
+
+  window.openTicketModal = function (prefillTitle) {
+    const inp = document.getElementById('tktTitleInp');
+    if (inp) {
+      const t = String(prefillTitle || '').trim();
+      inp.value = (t && t !== '-') ? t : '';
+    }
+    document.getElementById('tktQuoteInp').value = '';
+    document.getElementById('tktNoteInp').value = '';
+    window.setTicketRating(5);
+    document.getElementById('ticketModalOv').classList.add('show');
+  };
+
+  window.closeTicketModal = function () {
+    document.getElementById('ticketModalOv').classList.remove('show');
+  };
+
+  function renderTicketWall() {
+    const grid = document.getElementById('ticketWallGrid');
+    if (!grid) return;
+    if (!_tickets.length) {
+      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;text-align:center;background:#fff;border:1px dashed #c8d6e3;border-radius:14px;color:#6e8194;font-size:13px;">🎟️ 还没有双人纪念票根呢，看完一部电影点右上角「＋ 记录观影票根」，寒骸会给你写专属影评并写进记忆库～</div>';
+      return;
+    }
+    grid.innerHTML = _tickets.map(t => {
+      const stars = '★'.repeat(t.rating || 5) + '☆'.repeat(5 - (t.rating || 5));
+      return `
+        <div class="cin-ticket">
+          <div class="cin-ticket-top">
+            <span>ADMIT TWO · 私人放映厅</span>
+            <span>${escC(t.watch_date || '')}</span>
+          </div>
+          <div class="cin-ticket-body">
+            <div class="cin-ticket-title">《${escC(t.title)}》</div>
+            <div class="cin-ticket-stars">${stars} ${t.rating || 5}.0</div>
+            <div class="cin-ticket-review">${escC(t.hanhai_review || '')}</div>
+            ${t.quote ? `<div class="cin-ticket-quote">“${escC(t.quote)}”</div>` : ''}
+          </div>
+          <div class="cin-ticket-foot">
+            <span class="cin-ticket-seat">${escC(t.seat_no || 'VIP 情侣座')}</span>
+            <div class="cin-ticket-btns">
+              <button type="button" class="cin-t-btn xhs" onclick="postTicketToXhs('${escC(t.id)}', this)">${t.xhs_post_id ? '📕 再发小红书' : '📕 发小红书'}</button>
+              <button type="button" class="cin-t-btn" onclick="deleteCinemaTicket('${escC(t.id)}')">删</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  window.loadCinemaTickets = async function () {
+    try {
+      const d = await cinApi('/api/cinema/tickets');
+      _tickets = d.items || [];
+      renderTicketWall();
+    } catch (_) {}
+  };
+
+  window.submitCinemaTicket = async function () {
+    const title = document.getElementById('tktTitleInp').value.trim();
+    if (!title) { alert('先填一下影片名称哦～'); return; }
+    const btn = document.getElementById('tktCreateBtn');
+    btn.disabled = true; btn.textContent = '寒骸写影评中…';
+    try {
+      const d = await cinApi('/api/cinema/tickets/create', 'POST', {
+        title,
+        rating: _tktRating,
+        quote: document.getElementById('tktQuoteInp').value.trim(),
+        user_note: document.getElementById('tktNoteInp').value.trim(),
+      });
+      if (d.ticket) {
+        _tickets.unshift(d.ticket);
+        renderTicketWall();
+        closeTicketModal();
+      }
+    } catch (e) {
+      alert('生成票根失败：' + e.message);
+    } finally {
+      btn.disabled = false; btn.textContent = '✨ 生成并写入记忆';
+    }
+  };
+
+  window.postTicketToXhs = async function (id, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = '发帖中…'; }
+    try {
+      const d = await cinApi(`/api/cinema/tickets/${encodeURIComponent(id)}/post-xhs`, 'POST', {});
+      const t = _tickets.find(x => x.id === id);
+      if (t) t.xhs_post_id = d.xhs_post_id || 'ok';
+      renderTicketWall();
+      alert(`📕 寒骸已拿着这张票根发了小红书：《${d.title || '观影纪念'}》！去小红书页就能看到啦～`);
+    } catch (e) {
+      alert('发小红书失败：' + e.message);
+      if (btn) { btn.disabled = false; btn.textContent = '📕 发小红书'; }
+    }
+  };
+
+  window.deleteCinemaTicket = async function (id) {
+    if (!confirm('确定删除这张纪念票根吗？')) return;
+    try {
+      await cinApi(`/api/cinema/tickets/${encodeURIComponent(id)}`, 'DELETE');
+      _tickets = _tickets.filter(x => x.id !== id);
+      renderTicketWall();
+    } catch (_) {}
+  };
+
+  loadCinemaTickets();
+})();
 </script>
 </body>
 </html>

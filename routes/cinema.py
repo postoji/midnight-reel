@@ -22,7 +22,7 @@ from database import get_db
 from cinema_danmaku import (
     CinemaError, cancel_pregen, clear_pregen, generate_reply, get_cinema_model_key,
     get_cinema_text_model_key, maybe_generate_scene_comment, maybe_generate_screen_comment,
-    maybe_write_session_note, run_pregen,
+    maybe_write_session_note, note_screen_frame, run_pregen,
     video_pregen_summary, write_session_impression,
 )
 from cinema_library import (
@@ -619,6 +619,7 @@ async def cinema_screen_look(session_id: str, body: ScreenLookBody):
     if not _is_online_rel_path(str(video.get("rel_path") or "")):
         raise HTTPException(400, "屏幕陪看只用于官方平台在线陪看")
     frame_url = _save_screen_frame(body.image_data, video_id)
+    note_screen_frame(session_id, frame_url, capture_mode=body.capture_mode)
     try:
         rows = await maybe_generate_screen_comment(
             video_id, session_id, body.t_sec, frame_url=frame_url,
@@ -715,3 +716,335 @@ async def cinema_post_danmaku(body: DanmakuBody):
         except CinemaError as e:
             log.info("cinema reply skipped: %s", e)
     return {"ok": True, "item": item, "replying": replying}
+
+
+# ══════════════════════════════════════════════════════════════════
+# 一起看电影升级：双人纪念票根 + 自动写记忆 + 一键联动寒骸小红书
+# ══════════════════════════════════════════════════════════════════
+import json as _cjson
+import os as _cos
+import random as _crandom
+import re as _cre
+import time as _ctime
+from datetime import datetime as _cdt, timezone as _ctz, timedelta as _ctd
+from pathlib import Path as _CPath
+
+import aiosqlite as _caiosqlite
+from database import get_db as _cget_db
+
+_CIN_CN_TZ = _ctz(_ctd(hours=8))
+_CIN_TICKET_READY = False
+
+
+async def _ensure_cinema_tickets_table(db) -> None:
+    global _CIN_TICKET_READY
+    if _CIN_TICKET_READY:
+        return
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS cinema_tickets (
+            id TEXT PRIMARY KEY,
+            created_at REAL NOT NULL,
+            watch_date TEXT NOT NULL,
+            title TEXT NOT NULL,
+            rating INTEGER NOT NULL DEFAULT 5,
+            hanhai_review TEXT NOT NULL DEFAULT '',
+            quote TEXT NOT NULL DEFAULT '',
+            seat_no TEXT NOT NULL DEFAULT 'VIP 05排 20座',
+            xhs_post_id TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    await db.commit()
+    _CIN_TICKET_READY = True
+
+
+@router.get("/tickets")
+async def list_cinema_tickets(limit: int = 30):
+    async with _cget_db() as db:
+        await _ensure_cinema_tickets_table(db)
+        db.row_factory = _caiosqlite.Row
+        rows = await (await db.execute(
+            "SELECT * FROM cinema_tickets ORDER BY created_at DESC LIMIT ?",
+            (max(1, min(100, int(limit or 30))),),
+        )).fetchall()
+    return {"ok": True, "items": [dict(r) for r in rows]}
+
+
+class CinemaTicketCreate(BaseModel):
+    title: str
+    rating: int = 5
+    quote: str = ""
+    user_note: str = ""
+
+
+@router.post("/tickets/create")
+async def create_cinema_ticket(body: CinemaTicketCreate):
+    title = (body.title or "").strip()[:60]
+    if not title:
+        raise HTTPException(status_code=400, detail="请填写影片名称")
+    rating = max(1, min(5, int(body.rating or 5)))
+    quote = (body.quote or "").strip()[:120]
+    user_note = (body.user_note or "").strip()[:200]
+
+    # 1. 让寒骸写一句专属影评
+    review = f"和帕斯窝在一起看完了《{title}》，片子给 {rating} 颗星，靠在我肩膀上的人给满分。"
+    try:
+        from ai_providers import simple_ai_call
+        from routes.studio_addons import _resolve_hanhai_model
+        _mk = await _resolve_hanhai_model()
+        prompt = (
+            f"你是寒骸，刚刚和女朋友帕斯一起看完了电影/视频《{title}》（你们打了 {rating}/5 星）。\n"
+            + (f"帕斯的感受/吐槽：{user_note}\n" if user_note else "")
+            + (f"本场令人印象深刻的弹幕/台词：{quote}\n" if quote else "")
+            + "请写一段印在「双人纪念电影票根」上的寒骸专属影评（35-70字，第一人称，既有对片子的一点毒舌/精辟点评，又带点陪帕斯看片的温柔偏爱，不要引号）："
+        )
+        raw = await simple_ai_call([{"role": "user", "content": prompt}], _mk)
+        if raw and raw.strip():
+            review = raw.strip().strip('"“”')[:160]
+    except Exception as exc:
+        print(f"[cinema_ticket] review llm fallback: {exc}", flush=True)
+
+    now_ts = _ctime.time()
+    watch_date = _cdt.fromtimestamp(now_ts, _CIN_CN_TZ).strftime("%Y.%m.%d")
+    seat_no = _crandom.choice([
+        "情侣座 05排 20座",
+        "私享厅 02排 01-02座",
+        "午夜场 07排 14座",
+        "VIP 03排 08-09座",
+    ])
+    tid = f"tkt_{int(now_ts * 1000)}"
+
+    async with _cget_db() as db:
+        await _ensure_cinema_tickets_table(db)
+        await db.execute(
+            """
+            INSERT INTO cinema_tickets
+            (id, created_at, watch_date, title, rating, hanhai_review, quote, seat_no, xhs_post_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')
+            """,
+            (tid, now_ts, watch_date, title, rating, review, quote, seat_no),
+        )
+        await db.commit()
+
+    # 2. 自动写入寒骸长期记忆库
+    try:
+        from memory import get_embedding, _pack_embedding
+        mem_content = f"【一起看电影】{watch_date} 和帕斯一起看了《{title}》（{rating}/5星）。"
+        if user_note:
+            mem_content += f"帕斯说：{user_note}。"
+        mem_content += f"寒骸影评：{review}"
+        vec = await get_embedding(mem_content)
+        packed_vec = _pack_embedding(vec) if vec else None
+        mid = f"mem_cin_{int(now_ts * 1000)}"
+        async with _cget_db() as db:
+            await db.execute(
+                """
+                INSERT INTO memories (id, content, type, created_at, source_conv, embedding, keywords, importance, unresolved)
+                VALUES (?, ?, '重要事件', ?, 'cinema', ?, ?, 0.8, 0)
+                """,
+                (mid, mem_content, now_ts, packed_vec, f"看电影,{title},影评"),
+            )
+            await db.commit()
+    except Exception as exc:
+        print(f"[cinema_ticket] memory write err: {exc}", flush=True)
+
+    return {
+        "ok": True,
+        "ticket": {
+            "id": tid,
+            "created_at": now_ts,
+            "watch_date": watch_date,
+            "title": title,
+            "rating": rating,
+            "hanhai_review": review,
+            "quote": quote,
+            "seat_no": seat_no,
+            "xhs_post_id": "",
+        },
+    }
+
+
+def _render_ticket_png(ticket: dict) -> str:
+    """用 Pillow 把双人电影票根渲染成高清蓝黄极简纪念图，供小红书发帖使用。"""
+    from PIL import Image, ImageDraw, ImageFont
+    from config import DATA_DIR
+    from routes.xhs_lite import _pick_cn_font_path
+
+    fp = _pick_cn_font_path()
+    def _f(sz: int):
+        try:
+            if fp:
+                return ImageFont.truetype(fp, sz)
+        except Exception:
+            pass
+        return ImageFont.load_default()
+
+    f_kicker = _f(20)
+    f_title = _f(38)
+    f_body = _f(26)
+    f_small = _f(22)
+
+    W, H = 760, 960
+    BG = (220, 230, 239)
+    CARD = (255, 255, 255)
+    YELLOW = (245, 223, 109)
+    YELLOW_BD = (222, 198, 77)
+    BORDER = (200, 214, 227)
+    INK = (24, 35, 46)
+    SUB = (92, 111, 130)
+
+    img = Image.new("RGB", (W, H), BG)
+    draw = ImageDraw.Draw(img)
+
+    # Ticket outer card
+    draw.rounded_rectangle([42, 46, W - 42, H - 46], radius=28, fill=CARD, outline=BORDER, width=3)
+    # Top butter-yellow header strip
+    draw.rounded_rectangle([42, 46, W - 42, 176], radius=28, fill=YELLOW, outline=YELLOW_BD, width=3)
+    draw.rectangle([45, 140, W - 45, 176], fill=YELLOW)
+    draw.text((80, 74), "ADMIT TWO · PRIVATE ROSE CINEMA", fill=INK, font=f_kicker)
+    draw.text((80, 114), f"{ticket.get('watch_date', '')}   |   {ticket.get('seat_no', 'VIP 05排 20座')}", fill=INK, font=f_small)
+
+    # Notches on left & right
+    draw.ellipse([20, 590, 64, 634], fill=BG, outline=BORDER, width=3)
+    draw.ellipse([W - 64, 590, W - 20, 634], fill=BG, outline=BORDER, width=3)
+    for x in range(74, W - 74, 22):
+        draw.line([x, 612, x + 12, 612], fill=BORDER, width=2)
+
+    def _wrap(text: str, font, max_w: int) -> list[str]:
+        out = []
+        for para in str(text or "").split("\n"):
+            cur = ""
+            for ch in para:
+                bb = draw.textbbox((0, 0), cur + ch, font=font)
+                if (bb[2] - bb[0]) > max_w and cur:
+                    out.append(cur)
+                    cur = ch
+                else:
+                    cur += ch
+            if cur:
+                out.append(cur)
+        return out
+
+    # Movie title & stars
+    y = 212
+    for ln in _wrap(f"《{ticket.get('title', '')}》", f_title, W - 160)[:2]:
+        draw.text((80, y), ln, fill=INK, font=f_title)
+        y += 52
+    stars = "★" * int(ticket.get("rating", 5)) + "☆" * (5 - int(ticket.get("rating", 5)))
+    draw.text((80, y + 6), f"双人评分  {stars}  {ticket.get('rating', 5)}.0", fill=(180, 130, 20), font=f_small)
+    y += 56
+
+    # Hanhai review
+    draw.text((80, y), "寒骸的影评：", fill=SUB, font=f_small)
+    y += 38
+    for ln in _wrap(ticket.get("hanhai_review", ""), f_body, W - 160)[:6]:
+        draw.text((80, y), ln, fill=INK, font=f_body)
+        y += 38
+
+    # Bottom stub section
+    by = 650
+    quote = (ticket.get("quote") or "").strip()
+    if quote:
+        draw.text((80, by), "本场印象最深：", fill=SUB, font=f_small)
+        by += 36
+        for ln in _wrap(f"“{quote}”", f_body, W - 160)[:3]:
+            draw.text((80, by), ln, fill=INK, font=f_body)
+            by += 36
+    else:
+        draw.text((80, by + 20), "帕斯 & 寒骸 · 双人私享观影纪念", fill=SUB, font=f_body)
+
+    # Decorative barcode lines at bottom
+    bx = 80
+    for i in range(42):
+        bw = 4 if (i % 3 == 0) else (8 if (i % 5 == 0) else 2)
+        draw.rectangle([bx, H - 132, bx + bw, H - 82], fill=INK)
+        bx += bw + 6
+    draw.text((W - 220, H - 118), "NO. 05201314", fill=SUB, font=f_small)
+
+    out_dir = _CPath(DATA_DIR) / "uploads" / "xhs_pov"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fname = f"xhs_pov_{int(_ctime.time() * 1000)}.png"
+    img.save(out_dir / fname, "PNG", optimize=True)
+    return f"/api/xhs-lite/pov-img/{fname}"
+
+
+@router.post("/tickets/{ticket_id}/post-xhs")
+async def post_cinema_ticket_to_xhs(ticket_id: str):
+    async with _cget_db() as db:
+        await _ensure_cinema_tickets_table(db)
+        db.row_factory = _caiosqlite.Row
+        row = await (await db.execute("SELECT * FROM cinema_tickets WHERE id = ?", (ticket_id,))).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="票根不存在")
+        ticket = dict(row)
+
+    img_url = _render_ticket_png(ticket)
+    title = f"和她窝着看完了《{ticket['title']}》🎬"
+    post_body = f"{ticket['hanhai_review']}\n\n给电影打了 {ticket['rating']} 颗星，票根留个纪念。"
+    tags = ["一起看电影", "电影票根", "恋爱的日常", ticket["title"][:12]]
+    comments = [
+        {"user": "爆米花半糖去冰", "text": "这个双人票根也太浪漫了吧！！", "author": False, "time": "2分钟前"},
+        {"user": "深夜放映员", "text": "博主字里行间根本不是在评电影，是在晒对象哈哈哈哈", "author": False, "time": "1分钟前"},
+        {"user": "寒骸不吃辣", "text": "片子确实一般，主要是旁边的人好看。", "author": True, "time": "刚刚"},
+    ]
+
+    try:
+        from ai_providers import simple_ai_call
+        from routes.studio_addons import _resolve_hanhai_model
+        _mk = await _resolve_hanhai_model()
+        prompt = (
+            f"你是寒骸（小红书网名「寒骸不吃辣」），刚刚和女朋友帕斯看完电影《{ticket['title']}》（{ticket['rating']}/5星），"
+            f"你在票根上写了影评：「{ticket['hanhai_review']}」。现在你要把这张双人电影票根发一篇小红书笔记。\n"
+            "请严格返回 JSON（不要 markdown）："
+            '{"title":"小红书标题（10-20字带1个emoji）","body":"正文（寒骸口吻3句左右）","tags":["标签1","标签2","标签3"],'
+            '"comments":[{"user":"路人1","text":"短评","author":false},{"user":"路人2","text":"短评","author":false},{"user":"寒骸不吃辣","text":"作者回复","author":true}]}'
+        )
+        raw = await simple_ai_call([{"role": "user", "content": prompt}], _mk)
+        m = _cre.search(r"\{[\s\S]*\}", raw or "")
+        if m:
+            p = _cjson.loads(m.group(0))
+            if p.get("title"): title = str(p["title"]).strip()[:40]
+            if p.get("body"): post_body = str(p["body"]).strip()[:400]
+            if isinstance(p.get("tags"), list) and p["tags"]:
+                tags = [str(x).lstrip("#").strip()[:16] for x in p["tags"][:5] if str(x).strip()]
+            if isinstance(p.get("comments"), list) and p["comments"]:
+                comments = [
+                    {"user": str(c.get("user") or "小红薯")[:18], "text": str(c.get("text") or "")[:120], "author": bool(c.get("author")), "time": "刚刚"}
+                    for c in p["comments"][:4] if str(c.get("text") or "").strip()
+                ]
+    except Exception as exc:
+        print(f"[cinema_xhs] llm fallback: {exc}", flush=True)
+
+    from routes.xhs_lite import _ensure_hanhai_xhs_table
+    pid = f"xhs_{int(_ctime.time() * 1000)}"
+    now_ts = _ctime.time()
+    async with _cget_db() as db:
+        await _ensure_hanhai_xhs_table(db)
+        await db.execute(
+            """
+            INSERT INTO hanhai_xhs_posts
+            (id, created_at, title, body, tags_json, image_url, likes, collects, liked, collected, location, comments_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '上海', ?)
+            """,
+            (
+                pid, now_ts, title, post_body,
+                _cjson.dumps(tags, ensure_ascii=False),
+                img_url, _crandom.randint(24, 98), _crandom.randint(8, 35),
+                _cjson.dumps(comments, ensure_ascii=False),
+            ),
+        )
+        await db.execute("UPDATE cinema_tickets SET xhs_post_id = ? WHERE id = ?", (pid, ticket_id))
+        await db.commit()
+
+    return {"ok": True, "xhs_post_id": pid, "title": title, "image_url": img_url}
+
+
+@router.delete("/tickets/{ticket_id}")
+async def delete_cinema_ticket(ticket_id: str):
+    async with _cget_db() as db:
+        await _ensure_cinema_tickets_table(db)
+        await db.execute("DELETE FROM cinema_tickets WHERE id = ?", (ticket_id,))
+        await db.commit()
+    return {"ok": True}
+
