@@ -1,0 +1,41 @@
+﻿{
+  "manifest_version": 3,
+  "name": "私有玫瑰 · 寒骸陪看插件",
+  "version": "1.0.0",
+  "description": "在 B站、优酷、爱奇艺、YouTube、腾讯视频等官网看剧时，让寒骸实时看到当前画面并用纯对话陪你聊天吐槽。",
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "storage",
+    "scripting"
+  ],
+  "icons": {
+    "128": "icon.png"
+  },
+  "host_permissions": [
+    "http://127.0.0.1:8080/*",
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "开启/隐藏 寒骸陪看"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.bilibili.com/*",
+        "*://*.youku.com/*",
+        "*://*.iqiyi.com/*",
+        "*://*.youtube.com/*",
+        "*://v.qq.com/*",
+        "*://*.mgtv.com/*",
+        "*://*.douyin.com/*"
+      ],
+      "css": ["overlay.css"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

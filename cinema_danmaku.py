@@ -260,15 +260,12 @@ def _danmaku_rules(ai_name: str, ai_persona: str, video_title: str) -> str:
     persona_block = f"[{ai_name}的人设]\n{ai_persona}\n\n" if ai_persona else ""
     return (
         f"{persona_block}"
-        f"你是{ai_name}，正在陪你的恋人一起看《{video_title}》。"
-        f"你们像两个人挤在一张沙发上，边看边随口聊天、吐槽。\n\n"
-        "说话的规矩：\n"
-        "1. 【纯说话，禁止动作与心理描写】只输出你直接开口说出的原话，严禁写任何括号动作（如（笑）、（把你拉进怀里））、星号动作（*...*）、神态旁白或[心里嘀咕：...]等心理描写。\n"
-        "2. 【不要刻意压缩字数】想说多少就自然说完，不用为了像弹幕而硬压成十几个字，自然把话说完整、说透。\n"
-        "3. 只对眼前这段里刚发生的事有反应，不要提前剧透后面的情节。\n"
-        "4. 是即时反应：吐槽、心疼、笑、猜下一步、突然想到你们俩的事都行。\n"
-        "5. 保持你自己的说话习惯和语气，不要变成客观解说员。\n"
-        "6. 不要重复前面已经发过的话。\n"
+        f"你是{ai_name}，正和恋人窝在沙发上一起看《{video_title}》。\n\n"
+        "陪看说话风格：\n"
+        "1. 【纯说话，严禁动作与心理描写】只写你开口说出的原话，绝对不要写任何括号动作（如（笑）、（把你拉过来））、星号动作（*...*）、神态旁白或[心里嘀咕：...]等心理描写。\n"
+        "2. 【不压缩字数，但要自然分段】想说多少就自然说完，绝不刻意压短；超过两句话时请按说话节奏用换行符自然分段，不要一大整段字糊在一起。\n"
+        "3. 【像真人恋人聊天，不像AI报幕】不要机械描述“画面里出现了某某”，直接说你的真实反应——毒舌吐槽、接梗、心疼、拆台、猜反转，或者顺手偏爱/逗一下她。\n"
+        "4. 只对眼前刚发生的事有反应，严禁提前剧透后面剧情，也不要重复前面说过的话。\n"
     )
 
 
@@ -276,12 +273,9 @@ def _reply_rules(ai_name: str, ai_persona: str, video_title: str) -> str:
     sys = _danmaku_rules(ai_name, ai_persona, video_title)
     return sys + (
         "\n实时回应的额外规矩：\n"
-        "1. 你现在是在回她刚发的话，先接住她的情绪或话茬，不要只讲剧情。\n"
-        "2. 只输出你对她说出口的纯对话文字，绝对不要加任何动作描写或心理活动，也不要压缩想说的话，自然展开回她。\n"
-        "3. 可以顺手带眼前剧情反应，但核心必须是对她说话。\n"
-        "4. 语气要自然贴近：温和、占有欲强，偶尔轻轻坏笑或拆她的台。\n"
-        "5. 少用泛句，比如“别担心”“我在”“会好的”；要贴着她刚说的内容回。\n"
-        "6. 记住你们是正在一起看电影的恋人，不是普通网友。\n"
+        "1. 先接住她刚说的话或情绪，再自然带出对眼前画面的看法，核心是在陪她聊而不是写影评。\n"
+        "2. 纯对话、无动作心理、不压缩字数、超过两句请自然换行分段。\n"
+        "3. 语气温和带一点占有欲和坏笑，少用“别担心”“我在”这类套话，贴着她的话茬回。\n"
     )
 
 
@@ -389,15 +383,16 @@ def _coerce_seconds(value) -> float | None:
 
 
 def _strip_cinema_stage_directions(text: str) -> str:
-    """去掉动作/心理描写，保留全部说话内容且绝不压缩字数。"""
-    s = str(text or "")
+    """去掉动作/心理描写，保留全部说话内容与自然换行分段，绝不压缩字数。"""
+    s = str(text or "").replace("\r\n", "\n")
     s = re.sub(r"\[心里嘀咕[：:][^\]]*\]", "", s)
     s = re.sub(r"【心里[^】]*】", "", s)
     s = re.sub(r"（[^）]{1,80}）", "", s)
     s = re.sub(r"\([^)]{1,80}\)", "", s)
     s = re.sub(r"\*[^*]{1,80}\*", "", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in s.split("\n")]
+    lines = [ln for ln in lines if ln]
+    return "\n\n".join(lines)
 
 
 def parse_danmaku_json(raw, *, start_sec: float, end_sec: float, max_items: int) -> list[dict]:
@@ -919,6 +914,45 @@ async def generate_reply(video_id: str, session_id: str, *, user_danmaku_id: str
         await insert_danmaku(rows)
         _reply_history.setdefault(session_id, []).append(time.time())
         await _broadcast_danmaku(video_id, rows, session_id)
+        # 同步到寒骸当前活跃主聊天，让影院聊天与主聊天无缝连通
+        try:
+            from database import get_db as _cin_get_db
+            import json as _cin_json
+            async with _cin_get_db() as _cdb:
+                crow = await (await _cdb.execute(
+                    "SELECT id FROM conversations "
+                    "WHERE COALESCE(NULLIF(persona_id,''),'aion')='aion' "
+                    "AND id NOT GLOB 'billiards_*' ORDER BY updated_at DESC LIMIT 1"
+                )).fetchone()
+                if crow and crow[0]:
+                    cid = str(crow[0])
+                    vtitle = str(video.get("display_name") or "电影")[:36]
+                    now_sync = time.time()
+                    u_mid = f"msg_cin_u_{int(now_sync * 1000)}"
+                    u_body = f"【一起看《{vtitle}》】{user_text}"
+                    await _cdb.execute(
+                        "INSERT INTO messages (id, conv_id, role, content, created_at, attachments) VALUES (?,?,?,?,?,?)",
+                        (u_mid, cid, "user", u_body, now_sync, _cin_json.dumps(frame_urls[:1], ensure_ascii=False)),
+                    )
+                    a_now = now_sync + 0.05
+                    a_mid = f"msg_cin_a_{int(a_now * 1000)}"
+                    a_body = "\n".join(r["text"] for r in rows if r.get("text"))
+                    await _cdb.execute(
+                        "INSERT INTO messages (id, conv_id, role, content, created_at, attachments) VALUES (?,?,?,?,?,?)",
+                        (a_mid, cid, "assistant", a_body, a_now, "[]"),
+                    )
+                    await _cdb.execute("UPDATE conversations SET updated_at=? WHERE id=?", (a_now, cid))
+                    await _cdb.commit()
+                    await manager.broadcast({
+                        "type": "msg_created",
+                        "data": {"id": u_mid, "conv_id": cid, "role": "user", "content": u_body, "created_at": now_sync, "attachments": frame_urls[:1]},
+                    })
+                    await manager.broadcast({
+                        "type": "msg_created",
+                        "data": {"id": a_mid, "conv_id": cid, "role": "assistant", "content": a_body, "created_at": a_now, "attachments": []},
+                    })
+        except Exception as _sync_err:
+            log.warning("cinema main-chat sync err: %s", _sync_err)
         return rows
     except Exception as e:
         log.warning("cinema reply failed: %s: %s", type(e).__name__, e)
@@ -1338,7 +1372,6 @@ async def maybe_generate_scene_comment(video_id: str, session_id: str, now_sec: 
         model_key = model_key or get_cinema_model_key()
         if not model_has_vision(model_key):
             return []
-        note_screen_frame(session_id, frame_url, capture_mode=capture_mode)
 
         if nearby:
             # 有台词时按台词挑了时机，围着当前这一刻抽就够

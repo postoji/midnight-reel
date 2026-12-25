@@ -1,9 +1,9 @@
 {
   "name": "rose-cinema",
   "display_name": "一起看电影",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "kind": "cinema-module",
-  "description": "可独立运行、也可接入任意宿主的“一起看电影”模块：本地片库播放、B 站/优酷/爱奇艺官方页陪看、悬浮弹幕、AI 回应、视觉陪看和观后感记忆。",
+  "description": "让 AI 伴侣真正看见画面陪你一起看电影：自带 Chrome/Edge 陪看插件（支持 B站/优酷/爱奇艺/YouTube），有话说才弹窗、纯对话自动分段、无缝连主聊天、自动跟随主模型，还带双人电影票根和长期记忆。",
   "entry": {
     "router_module": "routes.cinema",
     "router_variable": "router",

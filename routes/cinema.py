@@ -759,7 +759,7 @@ async def _ensure_cinema_tickets_table(db) -> None:
     _CIN_TICKET_READY = True
 
 
-@router.get("/tickets")
+@router.get("/api/cinema/tickets")
 async def list_cinema_tickets(limit: int = 30):
     async with _cget_db() as db:
         await _ensure_cinema_tickets_table(db)
@@ -778,7 +778,7 @@ class CinemaTicketCreate(BaseModel):
     user_note: str = ""
 
 
-@router.post("/tickets/create")
+@router.post("/api/cinema/tickets/create")
 async def create_cinema_ticket(body: CinemaTicketCreate):
     title = (body.title or "").strip()[:60]
     if not title:
@@ -969,7 +969,7 @@ def _render_ticket_png(ticket: dict) -> str:
     return f"/api/xhs-lite/pov-img/{fname}"
 
 
-@router.post("/tickets/{ticket_id}/post-xhs")
+@router.post("/api/cinema/tickets/{ticket_id}/post-xhs")
 async def post_cinema_ticket_to_xhs(ticket_id: str):
     async with _cget_db() as db:
         await _ensure_cinema_tickets_table(db)
@@ -1040,7 +1040,7 @@ async def post_cinema_ticket_to_xhs(ticket_id: str):
     return {"ok": True, "xhs_post_id": pid, "title": title, "image_url": img_url}
 
 
-@router.delete("/tickets/{ticket_id}")
+@router.delete("/api/cinema/tickets/{ticket_id}")
 async def delete_cinema_ticket(ticket_id: str):
     async with _cget_db() as db:
         await _ensure_cinema_tickets_table(db)
@@ -1056,12 +1056,24 @@ class CompanionWatchBody(BaseModel):
     user_text: str = ""
     image_data_url: str = ""
     history: list[dict] = []
+    auto_mode: bool = False
 
 
-@router.post("/companion-watch")
+async def _get_active_hanhai_conv_id(db) -> str:
+    row = await (await db.execute(
+        "SELECT id FROM conversations "
+        "WHERE COALESCE(NULLIF(persona_id,''),'aion')='aion' "
+        "AND id NOT GLOB 'billiards_*' "
+        "ORDER BY updated_at DESC LIMIT 1"
+    )).fetchone()
+    return str(row[0]) if row and row[0] else ""
+
+
+@router.post("/api/cinema/companion-watch")
 async def companion_watch_react(body: CompanionWatchBody):
     """给电脑 Chrome/Edge 陪看插件 & 手机陪看悬浮窗使用的直连视觉伴看接口：
-    接收当前画面截图 + 标题/进度 + 用户说的话，用聊天主模型返回纯说话回复（无动作心理、不压缩字数）。
+    直接连通寒骸当前活跃主聊天（读取主聊天上下文 + 双向落库并实时广播到主聊天），
+    用聊天主模型返回纯说话回复（无动作心理、不压缩字数）。
     """
     from cinema_danmaku import (
         get_cinema_model_key,
@@ -1092,39 +1104,136 @@ async def companion_watch_react(body: CompanionWatchBody):
 
     ai_name, ai_persona, user_name, _ = _people()
     persona = _cinema_persona() or ai_persona
+
+    # 1. 从寒骸当前活跃主聊天读取最近 12 条对话作为无缝上下文
+    conv_id = ""
+    main_hist_lines: list[str] = []
+    try:
+        async with _cget_db() as db:
+            conv_id = await _get_active_hanhai_conv_id(db)
+            if conv_id:
+                db.row_factory = _caiosqlite.Row
+                rows = await (await db.execute(
+                    "SELECT role, content FROM messages "
+                    "WHERE conv_id=? AND role IN ('user','assistant') AND TRIM(COALESCE(content,'')) <> '' "
+                    "ORDER BY created_at DESC LIMIT 12",
+                    (conv_id,),
+                )).fetchall()
+                for r in reversed(rows):
+                    who = user_name if r["role"] == "user" else ai_name
+                    txt = _cre.sub(r"\[心里嘀咕[：:][^\]]*\]", "", str(r["content"] or "")).strip()
+                    if txt:
+                        main_hist_lines.append(f"{who}：{txt[:280]}")
+    except Exception as exc:
+        print(f"[companion_watch] main chat read err: {exc}", flush=True)
+
+    # 如果用户发了话，先把用户消息落入主聊天并广播
+    if conv_id and user_text:
+        try:
+            u_now = _ctime.time()
+            u_mid = f"msg_cin_u_{int(u_now * 1000)}"
+            u_content = f"【一起看《{title[:36]}》 {ts_label}】{user_text}"
+            u_atts = list(frame_urls)
+            async with _cget_db() as db:
+                await db.execute(
+                    "INSERT INTO messages (id, conv_id, role, content, created_at, attachments) VALUES (?,?,?,?,?,?)",
+                    (u_mid, conv_id, "user", u_content, u_now, _cjson.dumps(u_atts, ensure_ascii=False)),
+                )
+                await db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (u_now, conv_id))
+                await db.commit()
+            await manager.broadcast({
+                "type": "msg_created",
+                "data": {
+                    "id": u_mid,
+                    "conv_id": conv_id,
+                    "role": "user",
+                    "content": u_content,
+                    "created_at": u_now,
+                    "attachments": u_atts,
+                },
+            })
+        except Exception as exc:
+            print(f"[companion_watch] user msg sync err: {exc}", flush=True)
+
     sys_prompt = (
         f"[你是{ai_name}]\n{persona}\n\n"
-        f"你现在正靠在恋人{user_name}身边，一起看《{title}》（当前进度 {ts_label}）。\n"
-        "严格规矩：\n"
-        "1. 【只输出你开口说出的纯对话】绝对不要写任何动作描写、神态旁白或心理描写（不要括号动作如（笑）、不要星号动作、不要[心里嘀咕]）。\n"
-        "2. 【不要压缩字数】想说多少就自然说完，不用刻意挤成一句话，自然聊透。\n"
-        "3. 如果附带了当前画面截图，请结合你真正在画面里看到的人物、表情、字幕或场景来回应，不要编造没看见的内容。\n"
-        "4. 直接输出你说的话，不要 JSON，不要引号包裹。"
+        f"你现在正和恋人{user_name}窝在沙发上一起看《{title}》（当前进度 {ts_label}）。"
+        "这场一起看电影的聊天直接连着你们的主聊天记录，所以你能自然接上刚才聊过的话题。\n"
+        "陪看说话风格：\n"
+        "1. 【纯说话，严禁动作与心理描写】只输出你开口说出的原话，绝对不要写任何括号动作（如（笑）、（揽过你））、星号动作（*...*）、神态旁白或[心里嘀咕]。\n"
+        "2. 【不压缩字数，但必须自然分段】想说多少就自然说完，绝不刻意压短；每 1~2 句换一次行（用空行分段），像真人微信/沙发聊天那样清爽好读，千万不要一大整段字糊成一坨。\n"
+        "3. 【像恋人看片，不像AI解说员】不要机械报幕“画面里有一个人正在……”，直接说你的真实反应——毒舌吐槽、接梗、心疼、拆台、猜剧情，或者顺手偏爱/逗一下她。\n"
+        "4. 结合你真正在截图里看到的画面来聊，不要编造没看见的内容。直接输出你说的话，不要 JSON，不要引号包裹。"
     )
 
-    hist_lines = []
-    for h in (body.history or [])[-8:]:
-        who = user_name if h.get("role") == "user" else ai_name
-        txt = str(h.get("text") or "").strip()
-        if txt:
-            hist_lines.append(f"{who}：{txt}")
-    hist_block = ("\n[刚刚一起看时的对话]\n" + "\n".join(hist_lines) + "\n") if hist_lines else ""
+    hist_block = ("\n[你们主聊天里刚刚的对话]\n" + "\n".join(main_hist_lines) + "\n") if main_hist_lines else ""
 
     if user_text:
-        prompt_text = f"{hist_block}\n{user_name}刚对你说：{user_text}\n请结合眼前的画面自然回她。"
+        prompt_text = f"{hist_block}\n{user_name}刚对你说：{user_text}\n请结合眼前的画面和刚才聊的话题自然回她，记得自然换行分段。"
+    elif body.auto_mode:
+        prompt_text = (
+            f"{hist_block}\n"
+            f"【自动陪看静默巡检 · {ts_label}】这是当前视频的画面。\n"
+            "请你自己决定此刻要不要开口：\n"
+            "- 如果画面只是普通过渡、对话停顿、和刚才差不多，或者你此刻没什么特别想吐槽/分享的，请**只输出 `[SILENT]`** 保持安静陪她看，绝不要为了凑数硬找话说！\n"
+            "- 只有当你真的有感而发（看到好玩、槽点、反转、好看的镜头或想逗她一句）时，再自然开口说话（记得纯对话、自然换行分段）。"
+        )
     else:
-        prompt_text = f"{hist_block}\n这是当前这一刻的视频画面（{ts_label}），请你像坐在她旁边一样，结合画面自然开口说两句或吐槽一下。"
+        prompt_text = f"{hist_block}\n这是当前这一刻的视频画面（{ts_label}），请你像坐在她旁边一样，结合画面自然开口跟她聊几句或吐槽一下，记得自然换行分段。"
 
     mk = get_cinema_model_key()
     msgs = [{"role": "system", "content": sys_prompt}] + build_multimodal_messages(
         frames_to_history(frame_urls, prompt_text)
     )
     raw = await simple_ai_call(msgs, mk, temperature=0.75, trace_label="cinema_companion_watch")
-    cleaned = _strip_cinema_stage_directions(raw or "").strip().strip('"“”')
+    raw_s = (raw or "").strip()
+
+    # 自动陪看模式下，如果模型自己选择安静陪看，直接静默返回，不刷屏、不落库
+    if body.auto_mode and not user_text:
+        norm_silent = raw_s.upper().replace(" ", "")
+        if not raw_s or norm_silent in ("[SILENT]", "SILENT", "【SILENT】", "安静", "[安静]"):
+            return {
+                "ok": True,
+                "silent": True,
+                "reply": "",
+                "saw_frame": bool(frame_urls),
+                "model": mk,
+                "synced_conv_id": conv_id,
+            }
+
+    reply_text = _strip_cinema_stage_directions(raw_s).strip().strip('"“”') or raw_s
+
+    # 2. 把寒骸的回复也同步落库到主聊天并实时广播
+    if conv_id and reply_text:
+        try:
+            a_now = _ctime.time()
+            a_mid = f"msg_cin_a_{int(a_now * 1000)}"
+            async with _cget_db() as db:
+                await db.execute(
+                    "INSERT INTO messages (id, conv_id, role, content, created_at, attachments) VALUES (?,?,?,?,?,?)",
+                    (a_mid, conv_id, "assistant", reply_text, a_now, "[]"),
+                )
+                await db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (a_now, conv_id))
+                await db.commit()
+            await manager.broadcast({
+                "type": "msg_created",
+                "data": {
+                    "id": a_mid,
+                    "conv_id": conv_id,
+                    "role": "assistant",
+                    "content": reply_text,
+                    "created_at": a_now,
+                    "attachments": [],
+                },
+            })
+        except Exception as exc:
+            print(f"[companion_watch] ai msg sync err: {exc}", flush=True)
+
     return {
         "ok": True,
-        "reply": cleaned or (raw or "").strip(),
+        "reply": reply_text,
         "saw_frame": bool(frame_urls),
         "model": mk,
+        "synced_conv_id": conv_id,
     }
 
